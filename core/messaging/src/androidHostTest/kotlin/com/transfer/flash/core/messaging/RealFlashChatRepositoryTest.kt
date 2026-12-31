@@ -887,6 +887,42 @@ class RealFlashChatRepositoryTest {
         sentAt = System.currentTimeMillis(),
     )
 
+    /** ERROR-1190: the first pass runs from the constructor. Unconfined runs it right there, the earliest a device can. */
+    @Test
+    fun `a message left from before a restart goes out on the first pass`() {
+        val messageDao = FakeMessageDao()
+        val outboxDao = FakeOutboxDao()
+        val now = System.currentTimeMillis()
+        runBlocking {
+            messageDao.insert(
+                MessageEntity(
+                    localId = "m-left", conversationId = "peer", senderId = "my-device-id", senderName = "Kali",
+                    text = "still here", sentAt = now, status = "PENDING",
+                ),
+            )
+            outboxDao.enqueue(OutboxEntity(localId = "m-left", attempts = 0, nextAttemptAt = 0L, payloadJson = "still here", createdAt = now))
+        }
+        val sent = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val repository = RealFlashChatRepository(
+            localDeviceId = "my-device-id",
+            localDisplayName = "Kali",
+            messageDao = messageDao,
+            conversationDao = FakeConversationDao(),
+            outboxDao = outboxDao,
+            receiptDao = FakeReceiptDao(),
+            draftDao = FakeDraftDao(),
+            recentSearchDao = FakeRecentSearchDao(),
+            reactionDao = FakeReactionDao(),
+            transportSink = MessageTransportSink { _, frame -> sent += (frame as MessageWireFrame.TextMessage).localId; true },
+            scope = scope,
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+        )
+
+        assertEquals(listOf("m-left"), sent.toList())
+        repository.close()
+    }
+
     // SEC-D28-01 / SEC-D05-01: the capability predicate was tested in isolation, but nothing proved the inbound path used it.
     @Test
     fun `an unpaired non-colleague LAN text message is dropped and stores nothing`() = runBlocking {

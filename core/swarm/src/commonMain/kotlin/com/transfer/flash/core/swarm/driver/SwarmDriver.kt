@@ -183,6 +183,17 @@ public class SwarmDriver(
             joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
     }
 
+    // ERROR-1190: the init block below starts work on other threads. Whatever that work can reach is declared above it.
+    /** Tombstones this device already verified, by announcement and writer; bounded, memory only (OPT-O08-08). */
+    private val verifiedTombstoneKeys = SyncSet<TombstoneKey>()
+
+    /** When the served file's whole-file identity was last compared with the announced size (OPT-O08-02). */
+    private val lastSourceCheckMs = SyncMap<String, Long>()
+    private val rowProbes = SwarmRowProbes { name, fields -> FlashProbe.emit(name, *fields.toTypedArray()) }
+
+    /** Per-row throughput samples: transferId -> (time, bytes, smoothed bytes/s). Only touched from the driver's actor. */
+    private val speedSamples = HashMap<String, Triple<Long, Long, Double>>()
+
     init {
         // 1. Start single-coroutine actor consumer
         scope.launch {
@@ -823,17 +834,12 @@ public class SwarmDriver(
         else -> cmd::class.simpleName ?: "command"
     }
 
-    /** Tombstones this device already verified, by announcement and writer; bounded, memory only (OPT-O08-08). */
-    private val verifiedTombstoneKeys = SyncSet<TombstoneKey>()
-
     private fun pruneVerifiedTombstoneKeys() {
         if (verifiedTombstoneKeys.toList().size <= VERIFIED_TOMBSTONE_CAP) return
         // Coarse on purpose: the worst case of forgetting is one redundant signature check.
         verifiedTombstoneKeys.clear()
     }
 
-    /** When the served file's whole-file identity was last compared with the announced size (OPT-O08-02). */
-    private val lastSourceCheckMs = SyncMap<String, Long>()
     /**
      * Cheap stand-in for the per-piece hash the serve path used to compute (OPT-O08-02): the file we serve from must
      * still have the size that was announced. A deleted or truncated source already fails the read; this catches a
@@ -989,11 +995,6 @@ public class SwarmDriver(
             )
         }
     }
-
-    private val rowProbes = SwarmRowProbes { name, fields -> FlashProbe.emit(name, *fields.toTypedArray()) }
-
-    /** Per-row throughput samples: transferId -> (time, bytes, smoothed bytes/s). Only touched from the driver's actor. */
-    private val speedSamples = HashMap<String, Triple<Long, Long, Double>>()
 
     /**
      * What the row shows as its speed. A receiver: growth of its own bytes, smoothed. A sender: the sum of its members'

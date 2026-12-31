@@ -15,7 +15,9 @@ import com.transfer.flash.core.swarm.model.PieceStorage
 import com.transfer.flash.core.swarm.model.SourceHandle
 import com.transfer.flash.core.swarm.model.StorageFinalizeResult
 import com.transfer.flash.core.swarm.model.SwarmContentRecord
+import com.transfer.flash.core.swarm.model.SwarmLifecycleState
 import com.transfer.flash.core.swarm.model.SwarmManifest
+import com.transfer.flash.core.swarm.model.SwarmRole
 import com.transfer.flash.core.swarm.model.SwarmStateStore
 import com.transfer.flash.core.swarm.model.SwarmTombstone
 import com.transfer.flash.core.swarm.model.SwarmTombstoneReason
@@ -48,9 +50,9 @@ import kotlin.test.assertTrue
  */
 class SwarmDriverControlTest {
 
-    private class Store : SwarmStateStore {
+    private class Store(private val records: List<SwarmContentRecord> = emptyList()) : SwarmStateStore {
         val tombstones = MutableStateFlow<List<SwarmTombstone>>(emptyList())
-        override suspend fun loadAll(): List<SwarmContentRecord> = emptyList()
+        override suspend fun loadAll(): List<SwarmContentRecord> = records
         override suspend fun upsert(record: SwarmContentRecord) {}
         override suspend fun setBits(root: ContentRoot, groupId: String, bits: ByteArray, bytesDone: Long) {}
         override suspend fun putTombstone(tombstone: SwarmTombstone) { tombstones.update { it + tombstone } }
@@ -169,6 +171,35 @@ class SwarmDriverControlTest {
         return SwarmFrame.SourceStatus(
             "g1", manifest.root, "owner", "m1", SourceState.LOST, SourceReason.DELETED, 6_000L, Group.sign(signedBy, statement),
         )
+    }
+
+    /**
+     * ERROR-1190: the restore starts in the constructor on another thread. Unconfined runs it right there, which is the
+     * earliest a busy device can run it.
+     */
+    @Test
+    fun `an unfinished file is listed even when the restore overtakes the rest of the start`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val now = System.currentTimeMillis()
+            val unfinished = SwarmContentRecord(
+                root = manifest.root, groupId = "g1", messageId = "m1", role = SwarmRole.RECEIVER, originId = "owner",
+                originKey = "key-owner", fileName = "f.bin", mime = "application/octet-stream", totalSize = manifest.totalSize,
+                pieceSize = manifest.pieceSize, manifestBytes = null, bits = byteArrayOf(1), bytesDone = 65_536L,
+                state = SwarmLifecycleState.ACTIVE, waitReason = null, failReason = null, localTransferId = "m1",
+                sourceUri = null, sourcePersistent = false, partialKey = "part", finalPath = null, identitySize = 0L,
+                identityModifiedMs = 0L, deliveredTo = emptySet(), createdAtMs = now, lastProgressAtMs = now,
+                expiresAtMs = now + 3_600_000L,
+            )
+            val driver = SwarmDriver(
+                config = FlashSwarmConfig(), localDeviceId = "me", transport = Transport(), groupContext = Group,
+                storage = Storage(), stateStore = Store(listOf(unfinished)), scope = scope,
+                workerDispatcher = Dispatchers.Unconfined,
+            )
+            assertEquals(listOf("m1" to 65_536L), driver.rows.value.map { it.id.value to it.bytesDone })
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

@@ -1597,6 +1597,79 @@ public class RealFlashChatRepository(
         }
     }
 
+    // ERROR-1190: the init block below starts work on other threads. Whatever that work can reach is declared above it.
+    /**
+     * F4: group-media offers parked by inbound [GroupWireFrame.GroupMedia] frames, keyed by the
+     * per-member transferId. Consulted (and consumed) when the receiver accepts the transfer,
+     * so the attachment row threads into the GROUP conversation.
+     */
+    private val pendingGroupMedia = SyncMap<String, GroupWireFrame.GroupMedia>()
+
+    /**
+     * F7d: single-owner claim for a group-media bubble.
+     *
+     * Two paths can mint the bubble for one `GroupWireFrame.GroupMedia.transferId` - the GMEDIA
+     * early-mint branch (so the offer appears immediately) and the accept path that consumes
+     * [pendingGroupMedia]. Both are guarded by `existsAttachment`, which is advisory only: these
+     * run on a thread pool, so both checks can pass before either inserts. Only one of them may
+     * insert, fire the host callback and touch the conversation; this set decides that atomically
+     * instead of letting `MessageDao.insert`'s IGNORE rule be the tiebreaker (which would still
+     * leave the loser having run `touchConversation`).
+     */
+    private val claimedGroupMedia = SyncSet<String>()
+
+    /** Maps an outbound group message id to all per-recipient transfer ids. */
+    private val groupMessageTransfers = SyncMap<String, SyncSet<String>>()
+
+    /** Maps a per-recipient transfer id back to its outbound group message id. */
+    private val transferToGroupMessage = SyncMap<String, String>()
+
+    /**
+     * Stashes signature and timestamp when [beginGroupAttachment] is called before [sendGroupAttachment]
+     * (the Android and Desktop UI caller sequence), so multiple recipient announcements share the
+     * exact same timestamp and signature, and the subsequent [sendGroupAttachment] persists them identically.
+     */
+    private val pendingGroupAttachmentSignatures = SyncMap<String, Pair<Long, String?>>()
+
+    /** messageId -> hub-file transfer id of a group file between [registerHubGroupFile] and its row (ADR-217). */
+    private val pendingHubGroupFiles = SyncMap<String, String>()
+
+    /** messageId -> (root, pieceSize, rootSig) of a swarm file between its first announcement and its row (ERROR-108). */
+    private val pendingSwarmOffers = SyncMap<String, Triple<String, Int, String>>()
+
+    /** Requests per (group|holder) that started at the window floor because no watermark existed (ADR-100); see [sendSyncRequestFor]. */
+    private val syncFloorAttempts = SyncMap<String, Int>()
+
+    /** (group|holder) pairs that have sent a page marker in this process, i.e. holders known to page. */
+    private val syncPagedHolders = SyncSet<String>()
+
+    /** ADR-106 (G3): who answers a group's catch-up; one lane per group, one holder in charge at a time. */
+    private val catchUpLanes = SyncMap<String, CatchUpLane>()
+
+    /** How long the holder in charge may stay silent before the next one is asked; a field so tests need not wait 45 s. */
+    internal var catchUpStallMs: Long = GroupPolicy.CATCH_UP_STALL_MS
+
+    /** G11: catch-up requests accepted per (group, requester) per window. */
+    private val syncRequestBudget = VerifyBudget(GroupPolicy.SYNC_REQUESTS_PER_WINDOW, GroupPolicy.SYNC_REQUEST_RATE_WINDOW_MS)
+
+    /** syncId → round. Bounded by [GroupPolicy.MAX_PENDING_SYNC_MESSAGES] semantics via ack/TTL. */
+    private val syncRounds = SyncMap<String, SyncRound>()
+
+    /** syncId → the device that requested the round (pushes and acks are unicast to it). */
+    private val syncRequesters = SyncMap<String, String>()
+
+    /** Catch-up requests this device sent, keyed by `syncId` (ADR-044 V1a, finding F-4). */
+    private val outgoingSyncRequests = SyncMap<String, OutgoingSyncRequest>()
+    private val hubRosterOfferSeenAt = SyncMap<String, Long>()
+
+    /**
+     * Policies chosen in this process, so a send that starts before the database write is dispatched still sees the
+     * operator's choice. [setRadioPolicy] is a plain `fun` (UI thread) and the write is asynchronous; the outbox
+     * reads the policy on its own thread, so without this a text could go out by radio just after "Never" was picked.
+     */
+    private val radioPolicyNow = MutableStateFlow<Map<String, FlashRadioPolicy>>(emptyMap())
+    private val hubFallbackJobs = SyncMap<String, Job>()
+
     init {
         if (hubBridge != null && hubSealing != null) {
             hubSealing.setAutoRotationListener { event ->
@@ -5627,45 +5700,6 @@ public class RealFlashChatRepository(
         }
     }
 
-    /**
-     * F4: group-media offers parked by inbound [GroupWireFrame.GroupMedia] frames, keyed by the
-     * per-member transferId. Consulted (and consumed) when the receiver accepts the transfer,
-     * so the attachment row threads into the GROUP conversation.
-     */
-    private val pendingGroupMedia = SyncMap<String, GroupWireFrame.GroupMedia>()
-
-    /**
-     * F7d: single-owner claim for a group-media bubble.
-     *
-     * Two paths can mint the bubble for one `GroupWireFrame.GroupMedia.transferId` - the GMEDIA
-     * early-mint branch (so the offer appears immediately) and the accept path that consumes
-     * [pendingGroupMedia]. Both are guarded by `existsAttachment`, which is advisory only: these
-     * run on a thread pool, so both checks can pass before either inserts. Only one of them may
-     * insert, fire the host callback and touch the conversation; this set decides that atomically
-     * instead of letting `MessageDao.insert`'s IGNORE rule be the tiebreaker (which would still
-     * leave the loser having run `touchConversation`).
-     */
-    private val claimedGroupMedia = SyncSet<String>()
-
-    /** Maps an outbound group message id to all per-recipient transfer ids. */
-    private val groupMessageTransfers = SyncMap<String, SyncSet<String>>()
-
-    /** Maps a per-recipient transfer id back to its outbound group message id. */
-    private val transferToGroupMessage = SyncMap<String, String>()
-
-    /**
-     * Stashes signature and timestamp when [beginGroupAttachment] is called before [sendGroupAttachment]
-     * (the Android and Desktop UI caller sequence), so multiple recipient announcements share the
-     * exact same timestamp and signature, and the subsequent [sendGroupAttachment] persists them identically.
-     */
-    private val pendingGroupAttachmentSignatures = SyncMap<String, Pair<Long, String?>>()
-
-    /** messageId -> hub-file transfer id of a group file between [registerHubGroupFile] and its row (ADR-217). */
-    private val pendingHubGroupFiles = SyncMap<String, String>()
-
-    /** messageId -> (root, pieceSize, rootSig) of a swarm file between its first announcement and its row (ERROR-108). */
-    private val pendingSwarmOffers = SyncMap<String, Triple<String, Int, String>>()
-
     /** ERROR-117: keeps the origin's offer for [messageId] unless an announcement already stored one (that one is signed over the row's `sentAt`). */
     override fun recordSwarmOffer(messageId: String, root: String, pieceSize: Int, rootSig: String) {
         if (pendingSwarmOffers[messageId] == null) pendingSwarmOffers[messageId] = Triple(root, pieceSize, rootSig)
@@ -5985,12 +6019,6 @@ public class RealFlashChatRepository(
         ) ?: false
     }
 
-    /** Requests per (group|holder) that started at the window floor because no watermark existed (ADR-100); see [sendSyncRequestFor]. */
-    private val syncFloorAttempts = SyncMap<String, Int>()
-
-    /** (group|holder) pairs that have sent a page marker in this process, i.e. holders known to page. */
-    private val syncPagedHolders = SyncSet<String>()
-
     /**
      * G1: [holderContactAtMs] is when the ASKED holder last served this device (its watermark's `updatedAtMs`, 0 when it never
      * has). The row's own group-wide `lastContactAtMs` is still written but no longer decides a window.
@@ -6003,15 +6031,6 @@ public class RealFlashChatRepository(
         lastContactAtMs = holderContactAtMs,
         joinBoundaryAtMs = if (createdAtMs > 0L) createdAtMs else decidedAtMs,
     )
-
-    /** ADR-106 (G3): who answers a group's catch-up; one lane per group, one holder in charge at a time. */
-    private val catchUpLanes = SyncMap<String, CatchUpLane>()
-
-    /** How long the holder in charge may stay silent before the next one is asked; a field so tests need not wait 45 s. */
-    internal var catchUpStallMs: Long = GroupPolicy.CATCH_UP_STALL_MS
-
-    /** G11: catch-up requests accepted per (group, requester) per window. */
-    private val syncRequestBudget = VerifyBudget(GroupPolicy.SYNC_REQUESTS_PER_WINDOW, GroupPolicy.SYNC_REQUEST_RATE_WINDOW_MS)
 
     /**
      * Asks [holders] for the history this device lacks, ONE at a time (ADR-106, review G3). Holders that wait behind the one in
@@ -6178,9 +6197,6 @@ public class RealFlashChatRepository(
 
     /** What the holder tells the requester about one page: how many rows were pushed and how many remain behind them. */
     private class SyncPageInfo(val count: Int, val remaining: Int, val more: Boolean, val end: GroupSyncCursor?)
-
-    /** syncId → round. Bounded by [GroupPolicy.MAX_PENDING_SYNC_MESSAGES] semantics via ack/TTL. */
-    private val syncRounds = SyncMap<String, SyncRound>()
 
     /** Test-observable protocol state without exposing the mutable round itself. */
     internal fun pendingSyncMessageIds(syncId: String): Set<String> =
@@ -6456,9 +6472,6 @@ public class RealFlashChatRepository(
             }
         }
     }
-
-    /** syncId → the device that requested the round (pushes and acks are unicast to it). */
-    private val syncRequesters = SyncMap<String, String>()
 
     private fun MessageEntity.toSyncMessage() = GroupWireFrame.Message(
 
@@ -6755,9 +6768,6 @@ public class RealFlashChatRepository(
         }
     }
 
-    /** Catch-up requests this device sent, keyed by `syncId` (ADR-044 V1a, finding F-4). */
-    private val outgoingSyncRequests = SyncMap<String, OutgoingSyncRequest>()
-
     /**
      * Requester side of a page marker (ADR-100): once every row the holder said it pushed has been seen, the watermark for
      * that holder moves to the page end (never earlier: a page that lost a frame leaves it, and the next session resumes
@@ -6889,8 +6899,6 @@ public class RealFlashChatRepository(
     /** True for a hub group whose members are set by the hub's signed roster: nobody adds members on a phone. */
     public fun isHubRosterGroup(groupId: String): Boolean =
         hubGroupRosters?.isHubGroup(groupId) == true && enterpriseTrustStore?.isGroupLinkedToHub(groupId) == true
-
-    private val hubRosterOfferSeenAt = SyncMap<String, Long>()
 
     /**
      * A colleague offers the newest roster statement it holds (feature `hrs1`). It is ignored unless the sender is an
@@ -8620,13 +8628,6 @@ public class RealFlashChatRepository(
         clearListSelection()
     }
 
-    /**
-     * Policies chosen in this process, so a send that starts before the database write is dispatched still sees the
-     * operator's choice. [setRadioPolicy] is a plain `fun` (UI thread) and the write is asynchronous; the outbox
-     * reads the policy on its own thread, so without this a text could go out by radio just after "Never" was picked.
-     */
-    private val radioPolicyNow = MutableStateFlow<Map<String, FlashRadioPolicy>>(emptyMap())
-
     override fun setRadioPolicy(conversationId: String, policy: FlashRadioPolicy) {
         radioPolicyNow.update { it + (conversationId to policy) }
         scope.launch(ioDispatcher) {
@@ -9404,8 +9405,6 @@ public class RealFlashChatRepository(
         }
         return true
     }
-
-    private val hubFallbackJobs = SyncMap<String, Job>()
 
     /** After [hubFallbackGraceMs], runs [send] when [pending] still holds. One waiting job per [key]. */
     private fun scheduleHubFallback(key: String, pending: suspend () -> Boolean, send: suspend () -> Unit) {

@@ -159,6 +159,10 @@ public class RadioChatEngine(
     private var pumpJob: Job? = null
     private var rxCollectorJob: Job? = null
 
+    // ERROR-1190: the init block below starts work on other threads. Whatever that work can reach is declared above it.
+    private var lastPeerSyncMs: Long = Long.MIN_VALUE
+    private val syncedPeers = HashSet<String>()
+
     init {
         startWorkers()
     }
@@ -206,9 +210,6 @@ public class RadioChatEngine(
         val adapter = pairingAdapter ?: return emptySet()
         return adapter.trustedPeerIds().filterTo(HashSet()) { adapter.isPairedForRadio(it) }
     }
-
-    private var lastPeerSyncMs: Long = Long.MIN_VALUE
-    private val syncedPeers = HashSet<String>()
 
     /**
      * Registers every paired peer in the session so frames from a peer we have not sent to yet are accepted

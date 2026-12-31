@@ -112,6 +112,12 @@ public class SwarmHostBinding(
 
     public val swarm: FlashSwarm get() = driver
 
+    // ERROR-1190: the init block below starts work on other threads. Whatever that work can reach is declared above it.
+    private var lastCallActive: Boolean? = null
+    private var lastServingEnabled: Boolean? = null
+    private var lastSharing: Pair<Boolean, Boolean> = true to true
+    private var lastThermalStatus: com.transfer.flash.core.common.perf.FlashThermalStatus? = null
+
     init {
         // 1. Register FSW1 magic with MagicFrameRouter
         magicRouter.register(MagicFrameRouter.FSW1_MAGIC) { peerDeviceId, frame, _ ->
@@ -268,11 +274,6 @@ public class SwarmHostBinding(
             }
         }
     }
-
-    private var lastCallActive: Boolean? = null
-    private var lastServingEnabled: Boolean? = null
-    private var lastSharing: Pair<Boolean, Boolean> = true to true
-    private var lastThermalStatus: com.transfer.flash.core.common.perf.FlashThermalStatus? = null
 
     /**
      * Re-evaluates call active status and serving enabled status; the engine hears only about changes.
