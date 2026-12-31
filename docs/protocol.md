@@ -473,7 +473,9 @@ FLASH_GSYNC op=ack     groupId=<uuid> syncId=<uuid> from=<id> hasMore=<0|1> msgC
 ```
 
 - Cursor is `(sinceAt, sinceId)` — never a bare timestamp, so equal-`sentAt` messages cannot be
-  skipped. Holders claim only messages they actually store; deterministic rank over claimants
+  skipped. A request that starts at a time and not after a message writes `sinceId=!`, which sorts before every message id;
+  a reader takes a blank `sinceId` the same way. Builds up to v2.4.0 write the blank and drop it when they read it
+  (`ERROR-1184`). Holders claim only messages they actually store; deterministic rank over claimants
   is `(tierRank, hash(deviceId + msgId))`; rank 0 pushes paced to `maxPerSec`, rank 1 arms a
   2 s backup, others stand down; a broadcast batch `ack` cancels backups. Budgets: LOW
   returner 5/sec · 100/round; MEDIUM/HIGH 20/sec · 500/round; TTL 24 h; ≤ 2 copies/message.
@@ -1265,7 +1267,7 @@ with `validFrom = max(now - 10 s, delegation.validFrom)` and `validTo = min(now 
 
 **Sign-in rate limits (AUTH-01, ADR-222).** `POST /auth/verify` is limited per `deviceId` (burst 5, refill 1 per 5 s; the id is cut to 128 characters for the key) after a per-address ceiling (burst 600, refill 20/s). A body that does not parse, or carries a blank device id, meets the strict per-address bucket instead (burst 30, refill 1/s), which is also what `GET /auth/challenge` and `GET /api/v1/hub` use. Over the limit the answer is `429 ERR_RATE_LIMIT` with `Retry-After`. Client rule: after the hub refuses a bearer that was still valid on the device's clock (the signature of a hub restart) the first re-authentication waits a random 0 to 30 s, and callers refused with the same token share one new sign-in.
 
-**Principal from the registry (DEV-01, ADR-222).** The certificate authenticates the device (chain, revocation, possession of the key); the hub takes the principal's `role` and `departmentId` from the device registry row, not from the certificate, on both the relay handshake and `POST /api/v1/auth/verify`. `certSerial` stays the certificate's. A device with no registry row, or one that is revoked or has left the organisation, is refused (`ERR_AUTH` / `ERR_REVOKED`). A department move in the console therefore applies on the device's next handshake: the hub forgets the device's bearer tokens and sends `FLASH_KICK reason=department_changed`, and the client reconnects by itself.
+**Principal from the registry (DEV-01, ADR-222).** The certificate authenticates the device (chain, revocation, possession of the key); the hub takes the principal's `role` and `departmentId` from the device registry row, not from the certificate, on both the relay handshake and `POST /api/v1/auth/verify`. `certSerial` stays the certificate's. A device with no registry row, or one that is revoked or has left the organisation, is refused (`ERR_AUTH` / `ERR_REVOKED`). A department move in the console therefore applies on the device's next handshake: the hub forgets the device's bearer tokens and sends `FLASH_KICK reason=department_changed`, and the client reconnects by itself. A move or a revocation that lands during a sign-in counts for that sign-in: the hub reads the registry again once the token or session exists.
 
 Chain failures map to wire codes: revoked -> `ERR_REVOKED`; expired, not yet valid, delegation expired -> `ERR_EXPIRED`; everything else -> `ERR_AUTH`.
 
@@ -1413,6 +1415,7 @@ Since 2.4 (M1, ADR-394) the hub runs on PostgreSQL, which has no WAL file of its
 JSON bodies, UTF-8, at most 64 KiB. Success bodies are the DTOs in `rest/RestDtos.kt`; every error body is
 `{"code": "<ERR_*>", "message": "<fixed sentence>", "correlationId": "<id>"}` (`message` is never exception text, SEC-16), and the
 `X-Correlation-Id` header is echoed. Bearer: `Authorization: Bearer <token>`.
+A route the hub does not have answers `404` or `405` without a body; a client reads only the status there and takes the hub for an older one.
 
 | Method and path | Auth | Request | Response | State |
 |---|---|---|---|---|

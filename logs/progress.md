@@ -1,5 +1,27 @@
 # Flash progress | 18 August – 18 December 2026
 
+## 2026-12-31 · Dropped files in the chat, and the system's file windows on desktop
+
+- **Drop (`ERROR-1187`).** The owner dropped a file into a new chat on the desktop: it was sent, but the desktop chat stayed empty. The window's drop target kept the stand-in for the chats from before the engine was ready. Sending is now `ChatFileSender`, which asks for the chats at every send. With the old behaviour put back, its tests fail for a person and for a group.
+- **File windows (ADR-411).** Desktop opened Java's own file window everywhere. It now opens the system's: the XDG portal on Linux, the Explorer window on Windows, Java's as the fallback.
+- **Verified.** `:desktop` 473 (12 skipped), `:ui:chat` 1,226, `:ui:platform-shims` 132 (1 skipped), `:server:foundation` 65, no failures. The real KDE window opened, filtered and closed from this code on a hidden screen. `WindowsFileDialogsTest` 6 of 6 in Wine 11.23.
+- **Remaining.** `DROP-01`, `DLG-01` and `DLG-02` on real devices. Nothing ran on a real Windows PC.
+
+## 2026-12-31 · Stage 4 of the test plan, first part: 49 rules and the faults they turned up
+
+- **Rules.** `AUTH` (18: hub sign-in, tokens, invites, admin console), `LINK` (11: connections between devices), `WIRE` (10: formats between versions), `GRP-R-016` to `023` (older messages in groups), `SWM-R-016` and `TRUST-R-011` (pairing). The catalogue holds 205. Each new rule has a deliberate fault its tests caught.
+- **Formats** (stage 5, first task). The text of chat, group, hub file, pairing, call, push-to-talk, discovery and greeting frames is pinned, and so are the JSON shapes of the hub, admin and master APIs.
+- **Found and fixed.** Hub sign-in race (`ERROR-1175`), reconnecting and stopping (`ERROR-1176`, `1178`, `1188`), line breaks (`ERROR-1179`), group file cancels and sharing again (`ERROR-1180`, `1181`), first history request (`ERROR-1184`), long lists in group frames (`ERROR-1185`), a lost tap while pairing (`ERROR-1189`), refusal without a correlation id (`ERROR-1186`). In tests or unused code only: `ERROR-1177`, `1182`, `1183`.
+- **GitHub.** Run 52798919949 on `03616f9f` failed two tests (`ERROR-1177`, `1178`), so lint was skipped there.
+- **Verified.** Linux, 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped (webcam, Windows and picture captures). Coverage is at or above the baseline in every module. `:app:assembleDebug` builds and lint shows no errors.
+- **Remaining.** Rules for the app's side of the hub, calls, push-to-talk, radio and screen logic. No device checks: `DEVLINK-01`, `PAIRTAP-01`, `HUBAUTH-01`, `LINES-01`, `GHIST-01`, `GJOIN-01`, `GFILE-01`. The server changes need the test server before any deployment (D-16).
+
+## 2026-12-31 · Debug build on the owner's Samsung, and faults left behind by a restart
+
+- **Phone** (SM-G986U1, Android 13). The owner asked for a clean install. Flash 2.2.0 was there only in the Island profile and was signed with another key, so it could not be updated. It was removed with its data and the debug build (2.3.2, code 7, arm64) installed in the main profile only. It starts, and the crash log is empty. No feature check has been done on it.
+- **What that build is.** `feature/test-infrastructure` at `03616f9f` plus the uncommitted stage 4 fixes.
+- **Restart during a fault run.** The computer restarted overnight and left ten deliberate faults in `:core:enterprise`. They were found before the build and put back from the backup taken just before the run. Nothing with faults was built for the phone, committed or pushed. The fault script now keeps the clean text on disk, puts it back at its next start, and ordinary builds refuse to run until then.
+
 ## 2026-12-30 · Owner's answers, coverage for every module, and two relay faults
 
 - **Four rules settled** (T-5). A finished transfer cannot be retried. The admin console answers a fourth pinned announcement with 409; its page reads the code first, so it does not mistake the limit for somebody else's edit. The hub refuses an encoded `?` or `#` in a path. A lost join reply keeps its message. Each rule's tests failed on the old behaviour.

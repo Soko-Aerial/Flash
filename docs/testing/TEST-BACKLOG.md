@@ -11210,3 +11210,79 @@ Host tests draw every page and press every setting. These need real devices.
 - **Pass:** Nothing pops up, sounds or adds to the taskbar count while muted, and the chats show the unread messages. The call rings. After unmuting, messages alert again.
 - **Source:** `ERROR-1172`.
 - **Status:** TODO.
+
+## 2026-12-30 — Connections and hub sign-in (`ERROR-1175`, `ERROR-1176`, `ERROR-1178`)
+
+### DEVLINK-01 — A device that turns Flash off goes offline on the others, and comes back (ERROR-1176, ERROR-1178)
+- **Setup:** Two phones and a desktop, all paired with each other, on one Wi-Fi.
+- **Steps:** On one phone stop Flash completely and start it again, ten times, while the others keep Flash open. Do the same on the desktop with Quit. Then turn Wi-Fi off and on five times on the phone, once for only a second. Disconnect a device by hand from its details and leave it for two minutes.
+- **Pass:** A stopped device shows as offline on the others within a minute. After each start or Wi-Fi change it is connected again within a minute, without a tap. The one disconnected by hand stays disconnected until someone connects it.
+- **Source:** `ERROR-1176`, `ERROR-1178`, `ERROR-1188`, `LINK-R-004`, `LINK-R-005`, `LINK-R-011`.
+- **Status:** TODO.
+
+### PAIRTAP-01 — Both people accept a pairing at the same moment (ERROR-1189)
+- **Setup:** A phone and a desktop, or two phones, on one Wi-Fi, both with this version and not paired with each other.
+- **Steps:** Start pairing on one. When both show the same six digits, tap **Accept** on both at the same moment. Remove the pairing on both and repeat ten times, also with a quick double tap.
+- **Pass:** Every round ends with "Paired with …" on both devices after one tap each. No prompt stays open.
+- **Source:** `ERROR-1189`, `TRUST-R-011`.
+- **Status:** TODO.
+
+### HUBAUTH-01 — Moving or removing a device takes effect at once (ERROR-1175)
+- **Setup:** The test server with this version (D-16), and an enrolled phone that is online.
+- **Steps:** In the console move the phone to another department while it reconnects (switch its Wi-Fi off and on as you confirm). Open the directory and a group of the old department on the phone. Then remove the device while it is online and only listening.
+- **Pass:** After the move the phone sees the new department only. After the removal the phone is disconnected at once and says why, and the console shows it offline.
+- **Source:** `ERROR-1175`, `AUTH-R-005`.
+- **Status:** TODO. Needs the test server.
+
+## 2026-12-30 — Messages with several lines, group history and shared files (`ERROR-1179`–`ERROR-1181`, `ERROR-1184`, `ERROR-1185`)
+
+### LINES-01 — A message with several lines looks the same on every device (ERROR-1179)
+- **Setup:** Two phones and a desktop with this version, in one signed group. One more phone with v2.4.0, paired with the first.
+- **Steps:** From each device send a message with three lines and an empty line between two of them, in the direct chat and in the group. Reply to it. Look at the chat, the chat list, the notification and the pinned bar. Then send one from the v2.4.0 phone and one to it.
+- **Pass:** Every updated device shows the lines as they were typed, and one line in the list, the notification and the pinned bar. No `%0A` anywhere. The group message arrives on every member. The message from the v2.4.0 phone also looks right; that phone itself still shows `%0A`.
+- **Source:** `ERROR-1179`.
+- **Status:** TODO.
+
+### GHIST-01 — A new member gets the group's older messages (ERROR-1184)
+- **Setup:** A group of two phones with at least 150 messages and a file from the last days, history for new members at 30 days. A third device that is paired with the owner. All on one Wi-Fi.
+- **Steps:** Add the third device and accept the history card. Do it again with a fourth device while only a member with v2.4.0 is online, and once through the company hub with nobody on the same Wi-Fi.
+- **Pass:** The older messages and the file offer appear within a minute, in order and once each, without anybody writing something new first. With "no history" set, the new member gets none.
+- **Source:** `ERROR-1184`, ADR-100.
+- **Status:** TODO.
+
+### GJOIN-01 — Joining a group of more than five people by link (ERROR-1185)
+- **Setup:** A signed group with at least six members, two of them administrators, and a device that is not in it. If possible one member with v2.4.0.
+- **Steps:** Open the group's link on the new device and ask to join. Accept from the administrator who did not make the link. Repeat with the v2.4.0 device as the one that joins.
+- **Pass:** The request reaches the administrators. After the answer the group opens on the new device with every member listed, and a message in each direction arrives.
+- **Source:** `ERROR-1185`, `GRP-R-005`.
+- **Status:** TODO.
+
+### GFILE-01 — Cancelling and sharing a group file again (ERROR-1180, ERROR-1181)
+- **Setup:** A signed group of three devices with this version, and a file of about 500 MB.
+- **Steps:** Share it from the first device. While it runs, stop it on the second. Then cancel it for everyone on the first. Share the same file again, from the first device and later from the second.
+- **Pass:** Stopping on the second changes nothing for the third. The cancel shows on all three. The new share starts on both others, with its own message and progress; the old message stays cancelled.
+- **Source:** `ERROR-1180`, `ERROR-1181`, `SWM-R-004`.
+- **Status:** TODO.
+
+## 2026-12-31 — Dropping and choosing files on desktop (`ERROR-1187`, ADR-411)
+
+### DROP-01 — A file dropped into a chat shows up in that chat (ERROR-1187)
+- **Setup:** A desktop and a phone, newly paired, with no messages between them. A group with both of them and one more device.
+- **Steps:** Open the chat on the desktop and drop a photo into it as the very first message. Accept it on the phone. Drop three files and a folder. Do the same in the group. Quit Flash on the desktop, open it again and drop one more file.
+- **Pass:** Each file appears at once in the chat on the desktop and on the other devices, with its progress. In the group every member gets it. The files are still in the chat after the restart.
+- **Source:** `ERROR-1187`.
+- **Status:** TODO.
+
+### DLG-01 — File windows on Linux (ADR-411)
+- **Setup:** Flash on KDE and on GNOME, once each with Wayland, if possible once with X11.
+- **Steps:** In a chat use the attach button for photos and videos, audio and files. Choose several files, one of them ending in `.JPG` in capitals and one with spaces and accents in its name. Cancel once. Send a file from Nearby. Change your profile photo and a chat wallpaper. Import and export a theme, and choose the folder for received files. Open the window, switch to another chat while it is open, and then choose a file.
+- **Pass:** Every window is the desktop's own, in its colours, and opens in front of Flash. Only the asked kind of file is offered, and "All files" is there too. The chosen files are attached, or sent to the person whose name is in the window's title, never to the chat opened in the meantime. Cancelling changes nothing.
+- **Source:** ADR-411.
+- **Status:** TODO.
+
+### DLG-02 — File windows on Windows (ADR-411)
+- **Setup:** The installed app on Windows 11, and on Windows 10 if possible. One screen with 150% scaling.
+- **Steps:** The steps of `DLG-01`. Also export a theme twice with the same name, and open the window while Flash is on the second screen. Run `gradlew :desktop:jvmTest --tests "*WindowsFileDialogsTest"` on that computer.
+- **Pass:** As in `DLG-01`, with the Explorer window, and Flash cannot be used behind it. The second export asks before replacing. The window is sharp and follows the system's dark mode. The test passes.
+- **Source:** ADR-411.
+- **Status:** TODO. The Windows calls ran only in Wine so far.

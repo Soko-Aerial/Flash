@@ -400,6 +400,410 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Mutation:** not run
 - **Last verified:** 2026-12-13, PASS (`:core:messaging:jvmTest` 477/0/0; `:core:messaging:testAndroidHostTest` 766/0/0)
 
+### TRUST-R-011 — A tap on "Accept", the other device's answer and the pairing clock never undo each other
+
+- **Priority:** P1
+- **Area / module:** pairing / `:core:security`
+- **Source of the requirement:** `SEC-D03-01`; `ERROR-1189`
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/FlashPairingProtocol.kt:445`, `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/FlashPairingProtocol.kt:201`
+- **Preconditions:** both devices show the code
+- **Input:** two of these at the same moment, on different threads
+- **Expected output / state change:** both count; the confirmation goes out once, after both people accepted
+- **Prohibited:** a lost tap that leaves the prompt open; two confirmations for one pairing
+- **Failure conditions:** —
+- **Boundaries:** two taps at once count as one
+- **Tests:** `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/pairing/PairingRaceTest.kt#accepting at the moment the other device's answer arrives keeps both and reports them once`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/pairing/PairingRaceTest.kt#accepting as the clock ticks keeps the tap`, `core/security/src/jvmTest/kotlin/com/transfer/flash/core/security/pairing/PairingRaceTest.kt#two taps at once count as one`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** CAUGHT (all three failed within three rounds on the code before `ERROR-1189`)
+- **Last verified:** 2026-12-31, PASS (host tests, Linux)
+
+---
+
+## WIRE — Formats between devices and hubs of different versions
+
+### WIRE-R-001 — What a person wrote arrives unchanged, with its lines; a name or an id never brings back a control character
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `ERROR-1179`; `FlashTextFraming` KDoc
+- **Enforced at:** `core/common/src/commonMain/kotlin/com/transfer/flash/core/common/protocol/FlashTextFraming.kt:63`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/ChatTextFrameCodec.kt:133`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodec.kt:410`
+- **Preconditions:** —
+- **Input:** a message and a reply with line breaks and tabs, in a direct chat, a signed group and older messages; a name with a line break
+- **Expected output / state change:** the message is the same on the other device and its signature holds; the name shows the escape
+- **Prohibited:** `%0A` in a message; a line break in a name or a log line
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/ChatTextGoldenTest.kt#onlyWhatAPersonWroteGetsItsLineBreaksBack`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#messagesReceiptsAndDeletes`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#catchUpFrames`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a signed message with several lines arrives whole on every device`
+- **Category:** contract, security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (leaving the lines escaped failed four; line breaks in names failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-002 — Chat messages, receipts, reactions, deletes and looks keep their exact text
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/ChatTextFrameCodec.kt:84`
+- **Preconditions:** —
+- **Input:** one sample of every kind, with and without its optional parts
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** a device or hub with another version that cannot read this one
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/ChatTextGoldenTest.kt#everyChatLineIsWrittenExactlyLikeThisAndReadBackTheSame`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/ChatTextGoldenTest.kt#aDeleteForEveryoneIsWrittenExactlyLikeThisAndReadBackTheSame`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/ChatTextGoldenTest.kt#aChatLookIsWrittenExactlyLikeThisAndReadBackTheSame`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (one letter of a receipt failed one; another version number of a look failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-003 — Every group message keeps its exact text
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodec.kt:115`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodec.kt:731`
+- **Preconditions:** —
+- **Input:** one sample of every kind, with and without its optional parts
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** a device or hub with another version that cannot read this one
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#membershipFramesOfAnOlderGroup`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#aBundleOfCertificatesWithAndWithoutItsOptionalParts`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#messagesReceiptsAndDeletes`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#catchUpFrames`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#aFileOfferedToAGroup`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#framesThatProveMembership`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupTextGoldenTest.kt#framesOfAskingToJoin`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (one letter of a read mark failed one; one letter of a key change failed two; one letter of a history request failed one; one letter of a file offer failed one; one letter of a join answer failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-004 — The message that carries a hub file keeps its exact text
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/HubFileFrameCodec.kt:92`
+- **Preconditions:** —
+- **Input:** a file for one person and for a group
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** a device or hub with another version that cannot read this one
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/HubFileTextGoldenTest.kt#aHubFileTicketIsWrittenExactlyLikeThisAndReadBackTheSame`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (one letter failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-005 — Every call message keeps its exact text
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/calling/src/commonMain/kotlin/com/transfer/flash/core/calling/CallFrameCodec.kt:159`
+- **Preconditions:** —
+- **Input:** one sample of every kind, with and without its optional parts
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** a call that an installed app cannot answer
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/calling/src/jvmTest/kotlin/com/transfer/flash/core/calling/CallFrameGoldenTest.kt#every call line is written exactly like this and read back the same`, `core/calling/src/jvmTest/kotlin/com/transfer/flash/core/calling/CallFrameGoldenTest.kt#every kind of call frame has a line here`, `core/calling/src/jvmTest/kotlin/com/transfer/flash/core/calling/CallFrameGoldenTest.kt#the words for a band, a reaction and a refusal do not change`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (another word for yes failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-006 — Presence, link and reachability messages keep their exact text
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/presence/PresenceCodec.kt:106`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/mode/LinkCodec.kt:32`
+- **Preconditions:** —
+- **Input:** one sample of every kind, with and without its optional parts
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** a device or hub with another version that cannot read this one
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/NetworkTextGoldenTest.kt#every presence line is written exactly like this and read back the same`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/NetworkTextGoldenTest.kt#every link line is written exactly like this and read back the same`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/NetworkTextGoldenTest.kt#every probe line is written exactly like this`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (one letter of a presence line failed one; one letter of a link line failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-007 — Push-to-talk messages and packets of speech keep their exact form
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/ptt/src/commonMain/kotlin/com/transfer/flash/core/ptt/protocol/PttAudioFrame.kt:94`
+- **Preconditions:** —
+- **Input:** one sample of every kind, with and without its optional parts
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** a device or hub with another version that cannot read this one
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/protocol/PttTextGoldenTest.kt#every session line is written exactly like this and read back the same`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/protocol/PttTextGoldenTest.kt#a ping is written exactly like this and read back the same`, `core/ptt/src/commonTest/kotlin/com/transfer/flash/core/ptt/protocol/PttAudioGoldenTest.kt#a packet of speech is written exactly like this and read back the same`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (one changed byte failed one; another name for the delay failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-008 — Pairing messages keep their exact text
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/security/src/commonMain/kotlin/com/transfer/flash/core/security/pairing/PairingWireCodec.kt:83`
+- **Preconditions:** —
+- **Input:** one sample of every kind, with and without its optional parts
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** two versions that cannot pair
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingTextGoldenTest.kt#aGreetingIsWrittenExactlyLikeThis`, `core/security/src/commonTest/kotlin/com/transfer/flash/core/security/pairing/PairingTextGoldenTest.kt#everyPairingLineIsWrittenExactlyLikeThisAndReadBackTheSame`
+- **Category:** contract, security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (one letter failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-009 — What a device tells the network to be found keeps its exact text
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** `docs/protocol.md`; AGENTS.md ("Preserve wire compatibility")
+- **Enforced at:** `core/discovery/src/commonMain/kotlin/com/transfer/flash/core/discovery/multicast/MulticastProtocol.kt:81`, `core/discovery/src/commonMain/kotlin/com/transfer/flash/core/discovery/core/TxtCodec.kt:44`
+- **Preconditions:** —
+- **Input:** a device with and without its optional parts
+- **Expected output / state change:** exactly the text in the test, which also reads back the same
+- **Prohibited:** new and installed apps that cannot see each other
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/discovery/src/commonTest/kotlin/com/transfer/flash/core/discovery/multicast/DiscoveryTextGoldenTest.kt#theRecordsOfAServiceAreExactlyTheseAndReadBackTheSame`, `core/discovery/src/commonTest/kotlin/com/transfer/flash/core/discovery/multicast/DiscoveryTextGoldenTest.kt#anAnnouncementIsWrittenExactlyLikeThisAndReadBackTheSame`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (a renamed key failed two)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### WIRE-R-010 — The JSON of the hub and of both consoles keeps its field names and types, and a new field is optional
+
+- **Priority:** P0
+- **Area / module:** formats / several `core` modules
+- **Source of the requirement:** ADR-109; `docs/protocol.md` (organisation hub)
+- **Enforced at:** `core/hub-protocol/src/commonMain/kotlin/com/transfer/flash/core/hubprotocol/rest/RestDtos.kt:58`
+- **Preconditions:** —
+- **Input:** every request and answer the hub, the admin console and the master console know
+- **Expected output / state change:** the lists in `server/src/test/resources/json-shapes`
+- **Prohibited:** a renamed field, another type, or a field that became required
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/contract/JsonShapeContractTest.kt#hub JSON keeps its field names, types and optional fields`, `server/src/test/kotlin/com/transfer/flash/server/contract/JsonShapeContractTest.kt#admin console JSON keeps its field names, types and optional fields`, `server/src/test/kotlin/com/transfer/flash/server/contract/JsonShapeContractTest.kt#master console JSON keeps its field names, types and optional fields`
+- **Category:** contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (renaming one field failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+---
+
+## LINK — Connections between devices
+
+### LINK-R-001 — A dial that names a device connects only to that device
+
+- **Priority:** P0
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** ADR-040; review R-02
+- **Enforced at:** `core/network/src/androidMain/kotlin/com/transfer/flash/core/network/ws/WsFlashNetwork.kt:452`, `core/network/src/jvmMain/kotlin/com/transfer/flash/core/network/ws/JvmWsFlashNetwork.kt:370`
+- **Preconditions:** —
+- **Input:** another device answers the dialled address
+- **Expected output / state change:** the dial fails and no session is registered
+- **Prohibited:** messages for one contact going to another
+- **Failure conditions:** —
+- **Boundaries:** with and without TLS
+- **Tests:** `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/DialedIdBindingTest.kt#a named dial answered with a different HELLO id is refused and registers no session`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/DialedIdBindingTest.kt#a named dial answered with the same HELLO id still succeeds`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/DialedIdBindingTest.kt#without TLS a named dial with a different HELLO id is refused as well`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (without the comparison the test failed)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-002 — An incoming connection is refused when its key is not the one pinned for the id it claims
+
+- **Priority:** P0
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** ADR-040; SEC-D02-02
+- **Enforced at:** `core/network/src/androidMain/kotlin/com/transfer/flash/core/network/ws/WsFlashNetwork.kt:584`, `core/network/src/jvmMain/kotlin/com/transfer/flash/core/network/ws/JvmWsFlashNetwork.kt:492`
+- **Preconditions:** —
+- **Input:** a device that claims a contact's id
+- **Expected output / state change:** the connection closes; a stranger's first contact is accepted but not pinned
+- **Prohibited:** taking over a contact's session, or pinning a stranger
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/InboundIdentityBindingTest.kt#attacker claiming a paired contact's id is refused`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/InboundIdentityBindingTest.kt#the real contact with the pinned key is admitted`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/InboundIdentityBindingTest.kt#first inbound contact from an unknown device is admitted but never pinned (SEC-D02-02)`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (accepting any key failed the test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-003 — Without working encryption nothing connects; there is no plain-text fallback
+
+- **Priority:** P0
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `docs/security.md`
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/tls/TransportSecurity.kt:43`
+- **Preconditions:** —
+- **Input:** the encryption setup fails twice
+- **Expected output / state change:** an error
+- **Prohibited:** a connection without encryption
+- **Failure conditions:** —
+- **Boundaries:** one retry
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/tls/TransportSecurityTest.kt#retriesOnceThenSucceeds`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/tls/TransportSecurityTest.kt#failsClosedInsteadOfReturningAPlaintextFallback`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (no retry failed one; another error failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-004 — Stopping closes every connection, also one that is just being made
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `FlashNetwork.stop` KDoc; `ERROR-1178`
+- **Enforced at:** `core/network/src/androidMain/kotlin/com/transfer/flash/core/network/ws/WsFlashNetwork.kt:687`, `core/network/src/jvmMain/kotlin/com/transfer/flash/core/network/ws/JvmWsFlashNetwork.kt:566`
+- **Preconditions:** —
+- **Input:** another device connects at the moment this one stops
+- **Expected output / state change:** the other device sees the connection end
+- **Prohibited:** showing a stopped device as online
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/StopDuringConnectTest.kt#aDeviceThatConnectsWhileThisOneStopsIsDisconnected`, `core/network/src/jvmTest/kotlin/com/transfer/flash/core/network/ws/JvmStopDuringConnectTest.kt#aDeviceThatConnectsWhileThisOneStopsIsDisconnected`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** CAUGHT (both tests failed on the code before `ERROR-1178`)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-005 — A lost connection is dialled again by one loop per device, which follows a new address and ends with a wanted disconnect
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** ERROR-026; ERROR-1176
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/resilience/RedialJobs.kt:26`, `core/network/src/androidMain/kotlin/com/transfer/flash/core/network/ws/WsFlashNetwork.kt:323`, `core/network/src/androidMain/kotlin/com/transfer/flash/core/network/ws/WsFlashNetwork.kt:979`
+- **Preconditions:** —
+- **Input:** a connection drops
+- **Expected output / state change:** it returns by itself, also when the device comes back at another address
+- **Prohibited:** a loop that ended still counting as running, or dialling a device the person disconnected
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/RedialJobsTest.kt#a loop that ends at once is not left marked as running`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/RedialJobsTest.kt#a new loop cancels the old one and stays listed when the old one ends`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/WsFlashNetworkTest.kt#testRedialLoopFollowsADiscoveredRouteAfterTheOldOneWentStale`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/WsFlashNetworkTest.kt#testAcceptingSideBackupRedialRecoversInboundOnlySession`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/WsFlashNetworkTest.kt#testLocalDisconnectSuppressesBackupRedialOfInboundPeer`, `core/network/src/jvmTest/kotlin/com/transfer/flash/core/network/ws/JvmLocalDisconnectTest.kt#aDeviceDisconnectedHereIsNotDialledAgain`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** CAUGHT (a loop that is not taken off the list failed the test; forgetting a wanted disconnect failed one on Android; and one on desktop; not following a new address failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-006 — A silent connection is closed; a device that was asleep gets one more chance first
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `WsKeepalive` KDoc
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/ws/WsKeepalive.kt:202`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/ws/WsKeepalive.kt:189`
+- **Preconditions:** —
+- **Input:** no traffic for longer than the timeout
+- **Expected output / state change:** the connection closes; after a stall it is asked once more, then closes
+- **Prohibited:** closing a healthy connection after a screen-off freeze, or keeping a dead one for ever
+- **Failure conditions:** —
+- **Boundaries:** silence exactly at the timeout is not fatal
+- **Tests:** `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/WsKeepaliveTest.kt#silence across on-time ticks closes the connection`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/WsKeepaliveTest.kt#silence exactly at the liveness timeout is not yet fatal`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/WsKeepaliveTest.kt#three minute screen-off freeze does not close a healthy session`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/WsKeepaliveTest.kt#chronically late ticks cannot keep a dead session alive forever`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** CAUGHT (closing at the timeout itself failed the test; forgiving every stall failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-007 — After a mass drop, reconnects are spread over 2 seconds
+
+- **Priority:** P2
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `ReconnectStagger` KDoc (PC2)
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/resilience/ReconnectStagger.kt:37`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/resilience/ReconnectStagger.kt:59`
+- **Preconditions:** —
+- **Input:** four or more drops within 3 s
+- **Expected output / state change:** each pair waits its own fixed part of 2 s
+- **Prohibited:** delaying a single drop
+- **Failure conditions:** —
+- **Boundaries:** 3 drops are not a storm, 4 are
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/ReconnectStaggerTest.kt#a single drop is never delayed`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/ReconnectStaggerTest.kt#three drops are not a storm, four within the window are`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/resilience/ReconnectStaggerTest.kt#offsets are stable, inside the spread, and differ across pairs`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** CAUGHT (a limit of 5 failed the test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-008 — A device is dialled once at a time, and a failed dial waits before the next
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `ConnectionPlanner` KDoc
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/planner/ConnectionPlanner.kt:254`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/planner/ConnectionPlanner.kt:257`
+- **Preconditions:** —
+- **Input:** a device seen again while a dial runs or just after one failed
+- **Expected output / state change:** no second dial until the wait is over; a live session clears the wait
+- **Prohibited:** several dials to one device at once
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/planner/ConnectionPlannerTest.kt#no second attempt while the first is in flight, even after the window`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/planner/ConnectionPlannerTest.kt#finished attempt is suppressed until the window passes`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/planner/ConnectionPlannerTest.kt#a live session clears suppression so a later drop re-arms at once`
+- **Category:** unit
+- **Status:** COVERED
+- **Mutation:** CAUGHT (ignoring the running dial failed one; no wait failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-009 — A hidden device is never reported and reports nobody, and a contact is reported only to someone who also has it
+
+- **Priority:** P0
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `PresenceState` KDoc
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/presence/PresenceState.kt:276`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/presence/PresenceState.kt:396`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/presence/PresenceState.kt:398`
+- **Preconditions:** —
+- **Input:** presence reports between devices
+- **Expected output / state change:** only mutual contacts that agreed are reported
+- **Prohibited:** telling a stranger who is nearby
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/presence/PresenceStateTest.kt#aNonMutualContactIsNeverLeaked`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/presence/PresenceStateTest.kt#aContactTheReceiverDidNotAskForIsNotReportedWhenItAsksForOthers`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/presence/PresenceStateTest.kt#aReporterThatGoesGhostWithdrawsItsReportsAndSendsNoMore`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/presence/PresenceStateTest.kt#aGhostDeviceIsNeverLeaked`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/presence/PresenceStateTest.kt#switchingToGhostWithdrawsTheDeviceFromEveryReport`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/presence/PresenceStateTest.kt#aDeviceThatNeverSaidShareIsNotReported`
+- **Category:** privacy
+- **Status:** COVERED
+- **Mutation:** CAUGHT (reporting while hidden failed one; assuming consent failed one; reporting everyone failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-010 — The app searches only private home-size networks by itself, after 60 quiet seconds and at most every 10 minutes
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `SweepPolicy` and `SubnetSweepPlan` KDoc
+- **Enforced at:** `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/sweep/SubnetSweepPlan.kt:54`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/sweep/SweepPolicy.kt:62`, `core/network/src/commonMain/kotlin/com/transfer/flash/core/network/sweep/SweepPolicy.kt:68`
+- **Preconditions:** —
+- **Input:** a network where nothing is found
+- **Expected output / state change:** one search of at most 253 addresses
+- **Prohibited:** probing a public network, or searching while someone is connected
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/sweep/SubnetSweepPlanTest.kt#only RFC 1918 space is swept`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/sweep/SubnetSweepPlanTest.kt#a subnet wider than 24 is refused when automatic`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/sweep/SweepPolicyTest.kt#auto is due only after 60 seconds of nothing reachable`, `core/network/src/commonTest/kotlin/com/transfer/flash/core/network/sweep/SweepPolicyTest.kt#auto covers a network once per 10 minutes`
+- **Category:** privacy
+- **Status:** COVERED
+- **Mutation:** CAUGHT (any address failed one; 1 ms early failed one; 1 ms early failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### LINK-R-011 — A connection that has already closed is never listed and never replaces a working one
+
+- **Priority:** P1
+- **Area / module:** network / `:core:network`
+- **Source of the requirement:** `ERROR-1188`
+- **Enforced at:** `core/network/src/androidMain/kotlin/com/transfer/flash/core/network/ws/WsFlashNetwork.kt:690`, `core/network/src/jvmMain/kotlin/com/transfer/flash/core/network/ws/JvmWsFlashNetwork.kt:569`
+- **Preconditions:** —
+- **Input:** another device closes the connection right after its greeting
+- **Expected output / state change:** the connection is refused; one that was working stays
+- **Prohibited:** showing a device as online with nobody there; closing the working connection
+- **Failure conditions:** —
+- **Boundaries:** a close while the entry is being made takes it off again
+- **Tests:** `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/StopDuringConnectTest.kt#aDeviceThatHangsUpBeforeItIsListedIsNotShownAsOnline`, `core/network/src/androidHostTest/kotlin/com/transfer/flash/core/network/ws/StopDuringConnectTest.kt#aConnectionThatIsAlreadyClosedDoesNotReplaceAWorkingOne`, `core/network/src/jvmTest/kotlin/com/transfer/flash/core/network/ws/JvmStopDuringConnectTest.kt#aDeviceThatHangsUpBeforeItIsListedIsNotShownAsOnline`, `core/network/src/jvmTest/kotlin/com/transfer/flash/core/network/ws/JvmStopDuringConnectTest.kt#aConnectionThatIsAlreadyClosedDoesNotReplaceAWorkingOne`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** CAUGHT (all four failed on the code before `ERROR-1188`)
+- **Last verified:** 2026-12-31, PASS (host tests, Linux)
+
 ---
 
 ## XFER — 1:1 file transfer, resume, storage
@@ -1026,6 +1430,334 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Status:** COVERED
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+
+---
+
+## AUTH — Signing in to a hub and its console
+
+### AUTH-R-001 — A sign-in challenge is 32 random bytes, works once and only for 60 seconds
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:175`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:178`
+- **Preconditions:** —
+- **Input:** a challenge from `GET /auth/challenge`
+- **Expected output / state change:** a second use, or one after 60,000 ms, is refused
+- **Prohibited:** accepting a recorded sign-in again
+- **Failure conditions:** —
+- **Boundaries:** exactly 60,000 ms works; 60,001 ms does not
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuthTest.kt#aChallengeWorksForSixtySecondsAndNotAMillisecondLonger`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuthTest.kt#aChallengeIs32RandomBytesAndNeverRepeats`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuthTest.kt#testSingleUseNonceReplayRejection`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (a limit 1 ms longer failed the 60-second test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-002 — A sign-in signature counts only for this organisation, this challenge, this device and this certificate
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:228`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:244`
+- **Preconditions:** —
+- **Input:** a signature by the right key over other values, or by another key
+- **Expected output / state change:** `ERR_AUTH`
+- **Prohibited:** using a signature made for another organisation or another challenge
+- **Failure conditions:** —
+- **Boundaries:** each signed value changed alone
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuthTest.kt#aSignatureMadeForSomethingElseIsRefused`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuthTest.kt#testBadSignatureRejection`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayHandshakeContractTest.kt#badSignatureIsRefusedWithErrAuthAndNoSession`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (accepting any signature failed all three tests)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-003 — A certificate from another organisation, an expired one and a revoked one are each refused with their own code
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:206`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:219`
+- **Preconditions:** —
+- **Input:** a relay handshake or `POST /auth/verify`
+- **Expected output / state change:** `ERR_AUTH`, `ERR_EXPIRED` or `ERR_REVOKED`; no session
+- **Prohibited:** a session for any of them
+- **Failure conditions:** —
+- **Boundaries:** 60 s of clock skew at both ends
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/relay/RelayHandshakeContractTest.kt#certificateFromAForeignRootIsRefused`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayHandshakeContractTest.kt#expiredCertificateIsRefusedWithErrExpired`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayHandshakeContractTest.kt#revokedCertificateIsRefusedWithErrRevokedAndTheClientStopsRetrying`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (refusing only revoked certificates failed the foreign-root and expired tests)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-004 — The role and department of a signed-in device come from the hub's registry, not from its certificate
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:260`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuth.kt:271`
+- **Preconditions:** —
+- **Input:** a valid certificate whose device was moved, removed or never listed
+- **Expected output / state change:** the registry's role and department; no registry row or a removed device is refused
+- **Prohibited:** rights the certificate still names
+- **Failure conditions:** —
+- **Boundaries:** a move to no department
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/RegistryPrincipalTest.kt#aMovedDeviceCarriesTheRegistryDepartmentWithItsOldCertificate`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/RegistryPrincipalTest.kt#aValidCertificateWithoutARegistryRowIsRefused`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/RegistryPrincipalTest.kt#aRevokedOrUnenrolledRegistryRowIsRefused`
+- **Category:** authorization
+- **Status:** COVERED
+- **Mutation:** CAUGHT (taking the department from the certificate failed the moved-device test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-005 — A move or a removal that happens during a sign-in takes effect on that sign-in
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/BearerTokenStore.kt:60`, `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:856`, `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:852`
+- **Preconditions:** —
+- **Input:** the console changes the device after the hub read the registry and before the token or connection exists
+- **Expected output / state change:** the token names the new department; the connection is closed and the device signs in again; a removed device gets neither
+- **Prohibited:** keeping the old department, or staying connected and only listening
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/RegistryPrincipalTest.kt#aMoveDuringASignInGivesATokenForTheNewDepartment`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/RegistryPrincipalTest.kt#aDeviceThatLeavesDuringASignInGetsNoToken`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayHandshakeContractTest.kt#aDeviceRevokedWhileItSignsInIsDisconnectedWithoutSendingAnything`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayHandshakeContractTest.kt#aDeviceMovedWhileItSignsInReconnectsUnderItsNewDepartment`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** CAUGHT (all four tests failed on the code before `ERROR-1175`)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-006 — A sign-in token is 32 random bytes, lives 15 minutes, and the hub keeps only its hash
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/BearerTokenStore.kt:47`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/BearerTokenStore.kt:73`
+- **Preconditions:** —
+- **Input:** a verified sign-in
+- **Expected output / state change:** a token that resolves until its end
+- **Prohibited:** keeping the token itself in memory
+- **Failure conditions:** —
+- **Boundaries:** works at its end, not 1 ms later
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/BearerTokenStoreTest.kt#aTokenIs32RandomBytesAndTheStoreHoldsOnlyItsHash`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/BearerTokenStoreTest.kt#aTokenWorksUpToItsExpiryAndNotAfter`, `server/src/test/kotlin/com/transfer/flash/server/e2e/E2eDirectoryContractTest.kt#theBearerHandshakeReturnsAPrincipalAndTheTtlTheClientCounts`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (keeping the token itself failed the hash test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-007 — A token stops working the moment its device is revoked or moved
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/BearerTokenStore.kt:77`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/DepartmentTransition.kt:28`
+- **Preconditions:** —
+- **Input:** a live token
+- **Expected output / state change:** the next request is refused
+- **Prohibited:** waiting for the 15 minutes to end
+- **Failure conditions:** —
+- **Boundaries:** other devices keep theirs
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#aBearerTokenDiesTheMomentItsDeviceIsRevokedEvenWithoutAKick`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/BearerTokenStoreTest.kt#revokingADeviceEndsAllItsTokensAndNoOneElses`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminConsoleApiTest.kt#movingADeviceToAnotherDepartmentDropsItsBearersAndKicksItsSessionOnce`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (without the revocation check, and without dropping tokens on a move, one test each failed)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-008 — Every /api/v1 address refuses a caller without a valid token, except the documented public ones
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ApiGate.kt:53`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/ApiGate.kt:71`
+- **Preconditions:** —
+- **Input:** no token, or a made-up one with a claimed `X-Device-Id`
+- **Expected output / state change:** `401 ERR_AUTH`
+- **Prohibited:** believing a claimed device id or department
+- **Failure conditions:** —
+- **Boundaries:** the whole route table, read from the running hub
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/core/RouteTableContractTest.kt#everyApiRouteRefusesACallerWithoutAValidTokenExceptThePublicOnes`
+- **Category:** authorization
+- **Status:** COVERED
+- **Mutation:** CAUGHT (believing `X-Device-Id` for an unknown token failed the route test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-009 — Sign-in attempts are limited per device and per address
+
+- **Priority:** P1
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/AuthRoutes.kt:174`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/AuthRoutes.kt:163`
+- **Preconditions:** —
+- **Input:** many `POST /auth/verify`
+- **Expected output / state change:** `429` with `Retry-After` after 5 per device or 600 per address
+- **Prohibited:** one device locking out the others behind the same address
+- **Failure conditions:** —
+- **Boundaries:** one more every 5 s
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/AuthVerifyRateLimitTest.kt#oneDeviceIsStillLimitedToItsOwnBurst`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/AuthVerifyRateLimitTest.kt#twoHundredDevicesBehindOneAddressAreNotLimitedByEachOther`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/AuthVerifyRateLimitTest.kt#theDeviceBucketRefillsOneTokenEveryFiveSeconds`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/AuthVerifyRateLimitTest.kt#madeUpDeviceIdsCannotBeUsedToBypassTheAddressCeiling`
+- **Category:** abuse
+- **Status:** COVERED
+- **Mutation:** CAUGHT (no limit per device failed the burst and refill tests)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-010 — A device keeps at most 8 tokens, and a full store drops the tokens closest to their end
+
+- **Priority:** P1
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/BearerTokenStore.kt:36`, `server/identity/src/main/kotlin/com/transfer/flash/server/auth/BearerTokenStore.kt:42`
+- **Preconditions:** —
+- **Input:** a ninth sign-in, or a full store
+- **Expected output / state change:** the oldest token goes; expired ones go first
+- **Prohibited:** one device pushing out the others
+- **Failure conditions:** —
+- **Boundaries:** 8
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/BearerTokenStoreTest.kt#aDeviceKeepsItsEightNewestTokens`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/BearerTokenStoreTest.kt#aFullStoreForgetsEveryExpiredTokenBeforeALiveOne`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/BearerTokenStoreTest.kt#aFullStoreOfLiveTokensDropsTheOnesClosestToTheirEnd`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/BearerTokenStoreCapTest.kt#aNoisyDeviceReplacesItsOwnOldestTokensAndLeavesOthersAlone`
+- **Category:** abuse
+- **Status:** COVERED
+- **Mutation:** CAUGHT (a limit of 9 failed both limit tests)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-011 — A refused sign-in answers a fixed sentence and never says which check failed
+
+- **Priority:** P1
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/AuthRoutes.kt:205`
+- **Preconditions:** —
+- **Input:** any refused `POST /auth/verify`
+- **Expected output / state change:** the code and its fixed sentence
+- **Prohibited:** telling a stranger what to change
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `server/identity/src/test/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuthTest.kt#verifyRouteRejectsABadSignatureWithAFixedSentence`
+- **Category:** privacy
+- **Status:** COVERED
+- **Mutation:** CAUGHT (answering the internal reason failed the test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-012 — A live connection ends when the certificate that opened it ends
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:165`, `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:1008`
+- **Preconditions:** —
+- **Input:** a connected device whose certificate or delegation runs out
+- **Expected output / state change:** `ERR_EXPIRED`, then the connection closes
+- **Prohibited:** a connection that outlives its certificate
+- **Failure conditions:** —
+- **Boundaries:** with and without traffic
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aConnectedSessionIsClosedWithErrExpiredWhenItsCertificateEnds`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#anExpiredSessionThatKeepsTalkingIsCutOffAtItsNextFrame`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (without either check both tests failed)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-013 — A certificate is renewed only inside its window, for the same key, with a new serial, and never for a removed device
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/EnrollmentService.kt:372`, `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubSession.kt:292`
+- **Preconditions:** —
+- **Input:** `POST /enroll/renew`
+- **Expected output / state change:** a new certificate; the app stores it only after the checks of enrolment
+- **Prohibited:** a renewal that swaps the key or the organisation
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#renewalIssuesANewSerialInsideTheWindowAndNeverForARevokedOrUnenrolledDevice`, `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#aRevokedCertificateCannotRenewWhileItsDeviceIsStillEnrolled`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSessionTest.kt#renewalBeforeTheWindowSendsNothing`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSessionTest.kt#renewalThatSwapsTheOrganisationRootIsRejected`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSessionTest.kt#renewalThatBindsAnotherDeviceKeyIsRejected`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSessionTest.kt#renewalThatKeepsTheSameSerialIsRejected`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (ignoring the window, and renewing a revoked device, failed one test each)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-014 — The app signs nothing for a hub that is not the organisation it joined
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubSession.kt:260`
+- **Preconditions:** —
+- **Input:** a hub that names another organisation
+- **Expected output / state change:** the app refuses it before it signs
+- **Prohibited:** giving a signature to a stranger
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSessionTest.kt#aHubThatIsNotThePinnedOrganisationGetsNothingSigned`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayHandshakeContractTest.kt#clientRefusesAHubWhoseRealmIsNotThePinnedOne`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (accepting any organisation id failed the test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-015 — After a hub restart the app waits a random 0 to 30 seconds and signs in once for all callers
+
+- **Priority:** P1
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubSession.kt:182`, `core/enterprise/src/commonMain/kotlin/com/transfer/flash/core/enterprise/HubSession.kt:192`
+- **Preconditions:** —
+- **Input:** several calls refused with the same token
+- **Expected output / state change:** one new sign-in; the others use its token
+- **Prohibited:** every device signing in at the same second
+- **Failure conditions:** —
+- **Boundaries:** the first sign-in after a start does not wait
+- **Tests:** `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSessionTest.kt#callersRefusedWithTheSameTokenSignInOnce`, `core/enterprise/src/jvmTest/kotlin/com/transfer/flash/core/enterprise/HubSessionTest.kt#theFirstSignInWaitsForNoJitterButARefusedLiveTokenDoes`
+- **Category:** concurrency
+- **Status:** COVERED
+- **Mutation:** CAUGHT (signing in again for every caller, and no random wait, failed one test each)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-016 — An invite works once, needs proof of the device's key, and is stored only as a hash
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/identity/src/main/kotlin/com/transfer/flash/server/auth/EnrollmentService.kt:272`
+- **Preconditions:** —
+- **Input:** enrolling with an invite
+- **Expected output / state change:** one device enrols, also when several try at once
+- **Prohibited:** spending the invite on a request without proof
+- **Failure conditions:** —
+- **Boundaries:** 8 at once
+- **Tests:** `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#anInviteCanBeUsedByExactlyOneOfManyConcurrentEnrolments`, `server/src/test/kotlin/com/transfer/flash/server/auth/RevocationAndEnrolmentTest.kt#inviteSecretsAreStoredHashedOnly`, `server/identity/src/test/kotlin/com/transfer/flash/server/auth/ChallengeResponseAuthTest.kt#enrolmentRequiresValidProofOfPossessionAndDoesNotBurnTheToken`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (accepting an enrolment without proof failed the test)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-017 — Console sign-in locks after five failures for 15 minutes, says the same for unknown names, and takes a code once
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AdminAuthService.kt:163`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AdminAuthService.kt:593`
+- **Preconditions:** —
+- **Input:** wrong passwords or codes
+- **Expected output / state change:** the sixth attempt is refused even with the right password
+- **Prohibited:** more guesses by asking in parallel
+- **Failure conditions:** —
+- **Boundaries:** the fifth failure; a restart
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#fifthFailureReportsZeroAttemptsAndTheSixthIsLockedEvenWithTheRightPassword`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#theAttemptIsCountedBeforeTheSecretIsCheckedSoParallelGuessesCannotOutrunTheCounter`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#unknownAndKnownUsersGetTheSameAnswerAndTheSameLockout`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#lockoutsPersistAcrossARestart`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#aTotpCodeCanLogInOnlyOnce`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (a sixth attempt, and ignoring the lock, failed five tests)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### AUTH-R-018 — A console session is stored only as a hash and ends after 30 idle minutes, after 2 hours, or with a new password
+
+- **Priority:** P0
+- **Area / module:** hub sign-in / `:server:identity`, `:server:messaging`, `:server:admin`, `:core:enterprise`
+- **Source of the requirement:** docs/protocol.md (organisation hub, sign-in)
+- **Enforced at:** `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AdminAuthService.kt:160`, `server/admin/src/main/kotlin/com/transfer/flash/server/admin/AdminAuthService.kt:662`
+- **Preconditions:** —
+- **Input:** a signed-in administrator
+- **Expected output / state change:** the session is refused afterwards
+- **Prohibited:** a session that outlives a password change or a disabled administrator
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#sessionsExpireByLifetimeAndByIdleTime`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#sessionsAreStoredHashedExpireAndAreCappedPerAdministrator`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#changingAPasswordSignsTheAdministratorOutEverywhere`, `server/admin/src/test/kotlin/com/transfer/flash/server/admin/AdminAuthServiceTest.kt#disablingAnAdministratorKillsTheirSessionsAndTheLastOneCannotBeDisabled`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (without the idle limit the expiry test failed)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
 
 ---
 
@@ -1855,6 +2587,149 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Status:** COVERED
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+### GRP-R-016 — A member that has nothing yet is answered from the start, whatever version it runs
+
+- **Priority:** P0
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** ADR-100; `docs/protocol.md` (history window, paging and the watermark)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodec.kt:129`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodec.kt:419`
+- **Preconditions:** —
+- **Input:** the first request of a member without messages; the same from an older build, whose id is blank
+- **Expected output / state change:** the member asked answers with its older messages
+- **Prohibited:** dropping the request without a word
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodecTest.kt#aRequestFromTheStartNeverCarriesABlankIdAndIsReadFromEveryBuild`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#the owner adds a member later and the newcomer gets the roster and only signed history`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#history a member signed before leaving still reaches a newcomer`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#aWindowedRequestIsAnsweredInPagesThatContinueToTheEndAndMoveTheWatermark`
+- **Category:** integration, contract
+- **Status:** COVERED
+- **Mutation:** CAUGHT (sending the blank id again failed one; refusing the blank id again failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### GRP-R-017 — A member serves older messages only inside the group's signed limit, whatever is asked
+
+- **Priority:** P0
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** ADR-100; `docs/protocol.md` (history window, paging and the watermark)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicy.kt:100`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicy.kt:105`
+- **Preconditions:** —
+- **Input:** a request for everything in a group that allows a day, or nothing; a request without files
+- **Expected output / state change:** only what the limit allows; no file offers when they were not asked for
+- **Prohibited:** a new member reading what the owner did not allow
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#aHolderServesOnlyInsideItsCeilingWhateverTheRequesterAsks`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#aNoneCeilingServesNothingEvenToAnOlderRequester`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#noFilesWhenTheMemberDidNotAskForThem`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicyTest.kt#aHolderServesTheSmallerOfTheRequestAndTheCeiling`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicyTest.kt#anOlderRequesterWithNoWindowGetsTodaysWindowsButStillTheCeiling`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicyTest.kt#filesNeverReachBackFurtherThanSevenDaysWhateverTheCeiling`
+- **Category:** privacy
+- **Status:** COVERED
+- **Mutation:** CAUGHT (serving past the limit failed two; offering files anyway failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### GRP-R-018 — A new member asks for nothing before the person has chosen how much history to get
+
+- **Priority:** P1
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** ADR-100; `docs/protocol.md` (history window, paging and the watermark)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicy.kt:150`
+- **Preconditions:** —
+- **Input:** a member whose history card is still open
+- **Expected output / state change:** no request; after the choice, one inside the group's limit
+- **Prohibited:** loading history nobody asked for
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#aNewMemberAsksNothingUntilItChoosesAndTheChoiceIsClampedToTheCeiling`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#skippingHistoryStoresASkippedStateAndAsksForNoFiles`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicyTest.kt#aMemberThatHasNotChosenYetAsksForNothing`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicyTest.kt#aMemberWhoChoseNoHistoryNeverReachesBeforeItsJoin`
+- **Category:** privacy, state-machine
+- **Status:** COVERED
+- **Mutation:** CAUGHT (asking at once failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### GRP-R-019 — No older message is skipped: the mark moves only after a whole page and never past what arrived
+
+- **Priority:** P0
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** ADR-100; `docs/protocol.md` (history window, paging and the watermark)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicy.kt:196`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicy.kt:197`
+- **Preconditions:** —
+- **Input:** a page that lost a message; a marker that claims more than was sent; an older page that ends late
+- **Expected output / state change:** the next session asks again from the last whole page
+- **Prohibited:** a gap nobody asks for again
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#aPageThatLostAFrameLeavesTheWatermarkAndTheNextSessionRecoversTheGap`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#g12AMarkerCannotMoveTheWatermarkPastTheRowsItActuallySent`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#s1TheOldRequestSkipsARowMissedBelowTheNewestOneAndTheWatermarkedRequestDoesNot`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicyTest.kt#theWatermarkMovesOnlyWhenTheWholePageWasReceived`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupHistoryPolicyTest.kt#theWatermarkNeverMovesBackwardsAndAnEmptyPageLeavesItAlone`
+- **Category:** integration, property
+- **Status:** COVERED
+- **Mutation:** CAUGHT (counting a page with a gap failed one; moving the mark back failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### GRP-R-020 — One member at a time sends the older messages; one that goes quiet is replaced
+
+- **Priority:** P1
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** ADR-100 (G3)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/CatchUpLane.kt:54`, `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/CatchUpLane.kt:81`
+- **Preconditions:** —
+- **Input:** a group of twenty where nineteen could answer; one that never does
+- **Expected output / state change:** each message comes from one member; after the waiting time the next one is asked
+- **Prohibited:** nineteen copies of every message, or waiting for ever
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#g3ANewMemberOfATwentyMemberGroupGetsEachRowFromOneHolderNotNineteen`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#g3AHolderThatNeverAnswersIsReplacedAfterTheStallTime`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#g3AHolderWithoutASessionIsSkippedAndTheNextOneIsAsked`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/CatchUpLaneTest.kt#onlyTheFirstOfManyHoldersIsStartedAndTheRestWait`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/CatchUpLaneTest.kt#aCompleteChainThatDeliveredRowsEndsTheEpisodeAndTheOthersAreNeverAsked`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/CatchUpLaneTest.kt#aHolderThatDeliveredNothingHandsOverToTheNextOne`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/CatchUpLaneTest.kt#aHolderThatGoesQuietIsReplacedAfterTheStallTime`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** CAUGHT (believing an empty answer failed one; waiting for ever failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### GRP-R-021 — Older messages are accepted only from the member that was asked, for that group and in time
+
+- **Priority:** P0
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** ADR-044 V1a (F-4)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/OutgoingSyncRequest.kt:29`
+- **Preconditions:** —
+- **Input:** history nobody asked for; from another member; for another group; long after the request
+- **Expected output / state change:** dropped
+- **Prohibited:** a member filling a chat with invented history
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/OutgoingSyncRequestTest.kt#accepts a push from the asked peer for the asked group inside the ttl`, `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/OutgoingSyncRequestTest.kt#rejects another peer, another group and an expired round`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/SignedGroupsTest.kt#a relay that names another author but signed the message itself is dropped, an honest relay is kept`
+- **Category:** security
+- **Status:** COVERED
+- **Mutation:** CAUGHT (accepting anybody's history failed one; accepting another group's failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### GRP-R-022 — A member that asks again and again is answered only up to a budget
+
+- **Priority:** P2
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** ADR-100 (G11)
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/RealFlashChatRepository.kt:6316`
+- **Preconditions:** —
+- **Input:** requests back to back from one member
+- **Expected output / state change:** answers stop until the next window
+- **Prohibited:** one member keeping the others' phones busy
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#g11ARequesterThatHammersAHolderIsAnsweredOnlyUpToTheBudget`
+- **Category:** resilience
+- **Status:** COVERED
+- **Mutation:** CAUGHT (a budget per request failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
+
+### GRP-R-023 — Every list in a group message is read up to the most this app writes, and not further
+
+- **Priority:** P1
+- **Area / module:** groups, older messages / `:core:messaging`
+- **Source of the requirement:** `ERROR-1185`
+- **Enforced at:** `core/messaging/src/commonMain/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodec.kt:778`
+- **Preconditions:** —
+- **Input:** six first members, five added, a hundred message ids, twenty names; one more of each
+- **Expected output / state change:** read; one more is refused
+- **Prohibited:** an honest message that no device can read; a list without a limit
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/messaging/src/commonTest/kotlin/com/transfer/flash/core/messaging/protocol/GroupFrameCodecTest.kt#aListIsReadUpToWhatThisAppWritesAndNotFurther`, `core/messaging/src/androidHostTest/kotlin/com/transfer/flash/core/messaging/GroupHistorySyncTest.kt#aWindowedRequestIsAnsweredInPagesThatContinueToTheEndAndMoveTheWatermark`
+- **Category:** contract, boundary
+- **Status:** COVERED
+- **Mutation:** CAUGHT (one limit of five again failed two; one more than the limit failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
 
 ---
 
@@ -2404,6 +3279,23 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Status:** COVERED
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+### SWM-R-016 — A cancelled or failed group file can be shared again; a second share of a running one follows the same download
+
+- **Priority:** P1
+- **Area / module:** swarm / `:core:swarm`
+- **Source of the requirement:** ADR-072 point 5; `ERROR-1181`
+- **Enforced at:** `core/swarm/src/commonMain/kotlin/com/transfer/flash/core/swarm/engine/ContentLifecycleHandler.kt:40`
+- **Preconditions:** —
+- **Input:** the same file shared again after a cancel, after a failure, while it runs and after it arrived
+- **Expected output / state change:** a new download after a cancel or failure; the same progress or the finished file otherwise; the old message stays as it was
+- **Prohibited:** a share that does nothing; an old cancel stopping the new share; losing what already arrived
+- **Failure conditions:** —
+- **Boundaries:** —
+- **Tests:** `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmShareAgainTest.kt#a file its owner cancelled can be shared again and an old copy of the cancel does not stop it`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmShareAgainTest.kt#a file one person cancelled can be shared by somebody else`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmShareAgainTest.kt#a file this person stopped or that ran out of time starts anew when it is shared again`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmShareAgainTest.kt#a second share of a file on its way keeps what arrived and shows the same progress`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmShareAgainTest.kt#a second share of a file that arrived shows as finished at once`, `core/swarm/src/commonTest/kotlin/com/transfer/flash/core/swarm/engine/SwarmShareAgainTest.kt#the same message arriving twice does nothing`, `core/swarm/src/jvmTest/kotlin/com/transfer/flash/core/swarm/driver/SwarmDriverControlTest.kt#a file shared twice has a row for each message and both follow the one download`, `core/swarm/src/jvmTest/kotlin/com/transfer/flash/core/swarm/driver/SwarmDriverControlTest.kt#a cancelled file that is shared again moves on in its new row and the old row stays cancelled`
+- **Category:** state-machine
+- **Status:** COVERED
+- **Mutation:** CAUGHT (starting nothing for a cancelled file failed its tests; starting a running file again failed its tests; handling the same message twice failed one)
+- **Last verified:** 2026-12-30, PASS (host tests, Linux)
 
 ---
 

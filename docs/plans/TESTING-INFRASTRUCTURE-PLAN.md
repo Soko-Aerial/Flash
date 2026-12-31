@@ -3,7 +3,7 @@
 **Written:** 2026-12-10. The owner pasted a full brief ("Comprehensive Kotlin Testing and Business Logic Verification") and asked
 for *"a multi stage plan so i will use a different AI to implement it"*, made *"comprehensive"*, with *"what u expect"*.
 
-**Status (2026-12-30):** Stages 0 to 3 done. The owner accepted T-1 and answered T-5. T-2 (coverage targets) is proposed in the Stage 3 report. CI is unchanged. See §9 for the stage reports.
+**Status (2026-12-31):** Stages 0 to 3 done. Stage 4 under way: 49 new rules, 205 in all; what is left is in `docs/testing/TESTING-GAPS.md`. Of Stage 5 the text and JSON formats are pinned. The owner accepted T-1 and answered T-5. T-2 (coverage targets) is proposed in the Stage 3 report. CI is unchanged. See §9 for the stage reports.
 
 **Branch:** `feature/test-infrastructure`, in its own worktree `C:\Users\KaliOxygen\Downloads\Flash.worktrees\test-infra`.
 - It was created from `feature/master-server` at `634ef279`, which already contains all of `dev`.

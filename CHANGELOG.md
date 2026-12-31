@@ -13,9 +13,33 @@ Installed-device results and outstanding checks are recorded in the [test backlo
 
 - Hiding the device and showing it again keeps the chosen search effort, from Settings, the Android tile and the desktop tray.
 
+- Desktop: choosing files, photos and folders opens the system's own window on Windows and Linux.
+
+- Fixed: a file dropped into an open chat on desktop was sent, but its message did not appear in that chat. A file dropped into a group reached nobody.
+
 - Desktop: "Search less to save battery" reads announcements less often, and "Automatic" performance looks at the computer's memory and processor.
 
 - Fixed: a transfer could keep showing an old state when two updates arrived together.
+
+- Fixed: a message with several lines showed `%0A` between the lines on the other device, and a signed group dropped it.
+
+- Fixed: a new group member did not get the group's older messages.
+
+- Fixed: somebody who asked to join a group of more than five people by link did not get the group's preview.
+
+- Fixed: any member of a group could cancel a file somebody else had shared. Now only the person who shared it can cancel it for everyone.
+
+- Fixed: a group file that was cancelled or failed can be shared again.
+
+- Fixed: a device that turned Flash off just as another one connected could still look online on that other device.
+
+- Fixed: when both people accepted a pairing at the same moment, one tap could be lost and the prompt stayed open.
+
+- Fixed: a device that hung up while it was connecting could be shown as online, and could push out a working connection.
+
+- Fixed: after a very short reconnect attempt, Flash could stop reconnecting to that device by itself.
+
+- Hub: moving or removing a device at the moment it signs in now takes effect at once.
 
 - Fixed: turning the company hub connection off and on quickly could close the new connection, or leave the app looking connected but unable to send.
 

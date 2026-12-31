@@ -18372,7 +18372,7 @@ Recurrence 2026-12-05 (ERROR-1105 gate). A seven-task invocation failed the same
 
 ### Status
 
-OPEN (intermittent, root cause unknown).
+OPEN for the two `RealFlashChatRepositoryHubFileTest` waits. The third case, the closed database, is FIXED by `ERROR-1177` (2026-12-30).
 
 ## ERROR-1065 - A comment stripper ate a source file at the MIME wildcard "*/*"
 
@@ -20334,3 +20334,136 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Cause, both in the tests:** `chat list reports hasLoaded once Room answers, even when empty` checked for "not loaded" without holding the answer back. `a member removed after the send...` used a stand-in for the delivery table that let a late "sent" overwrite "delivered"; the real SQL never touches a delivered row (`FlashDatabaseInvariantTest`). `delete for everyone sends direct action only for the local author` used a stand-in message table that read a row and wrote it back in two steps, so a status update could undo the deletion, and a plain list that two threads added to. This is the case `ERROR-873` put down to a sleep; the sleep was replaced on 2026-10-31.
 - **Fix:** the first test decides when the database answers. Both stand-ins (`GroupTestFakes`, `RealFlashChatRepositoryTest`) now follow the SQL in one step per row, and the second test makes the acknowledgement arrive before the send returns. Writes to the stand-in message tables hold one lock, as SQLite does, and lists filled by the app's threads are safe to share. That test failed every time with the old stand-in and passes now.
 - **Status:** FIXED. The ten runs of `PERF-A07` are still open.
+
+## ERROR-1175 — A change made while a device was signing in to the hub could be missed
+
+- **Date / area:** 2026-12-30, hub sign-in (`:server:identity`, `:server:messaging`). Found while writing the sign-in rules (`AUTH-R-005`), not reported from use.
+- **What happened:** the hub read the device's department and revocation state, and only some steps later made its token or listed its connection. An administrator's change writes the registry, then drops tokens and closes the connection. A change between those two moments found nothing to drop.
+- **Effect:** a moved device kept its old department in a web token for up to 15 minutes, and on a live connection until it reconnected. A revoked device stayed connected until it sent something. The gap is a few milliseconds.
+- **Fix:** look again once the token or connection can be found. `BearerTokenStore.issueCurrent` reads the registry after issuing and replaces the token when it changed. `RelayFrameRouter` checks revocation and the registry after `register`, before it delivers anything, and closes the connection.
+- **Tests:** two in `RegistryPrincipalTest` and two in `RelayHandshakeContractTest` make the change happen inside the gap. All four failed on the old code and pass now.
+- **Status:** FIXED in source. Server change: needs the test server before any deployment (D-16).
+
+## ERROR-1176 — A reconnect loop that ended at once counted as running for ever
+
+- **Date / area:** 2026-12-30, `:core:network`, both hosts. Found by reading the code while looking into the GitHub failure of `ERROR-1178`; not reported from use.
+- **What happened:** `scheduleReconnect` started the loop and listed it afterwards. A loop that ended before that line took itself off the list first and was then listed for good.
+- **Effect:** `isReconnectInFlight` stayed true, and the auto-connect planner leaves a device alone while a reconnect runs. The device was not dialled again until another drop, a new address or a restart.
+- **Fix:** `RedialJobs` lists a loop before it starts it and takes it off when the job completes. Both hosts use it.
+- **Tests:** `RedialJobsTest`; two of its four tests fail with the old order.
+- **Status:** FIXED in source. No device check.
+
+## ERROR-1177 — Chat tests closed their database while the repository was still reading it
+
+- **Date / area:** 2026-12-30, tests of `:core:messaging`. GitHub run 52798919949 failed `RealFlashChatRepositoryPagingAndIdentityTest` with `UncaughtExceptionsBeforeTest`; seen before on 2026-11-30 and 2026-12-05.
+- **Cause:** `RealFlashChatRepository.close()` cancels its work and does not wait. Three test classes, and one test of a fourth, closed the database next. A query that was still running failed, and `runTest` reports such an error on whichever test starts next.
+- **Is the app affected?** No. Neither app closes its chat database while it runs.
+- **Fix:** `RepositoryScopes` gives each repository a scope the test can wait for before it closes the database.
+- **Status:** FIXED. Repeated on the fixed code with every processor loaded: 949 rounds of the redial test and 44 rounds of the chat tests without a failure (2026-12-30).
+
+## ERROR-1178 — A device that stopped networking could leave one connection open
+
+- **Date / area:** 2026-12-30, `:core:network`, both hosts. GitHub run 52798919949 failed `testRedialLoopFollowsADiscoveredRouteAfterTheOldOneWentStale`; repeated here on loaded processors, 1 of 790 rounds waited 10 s for the old session to drop.
+- **Cause:** an incoming connection leaves the list of greetings before it enters the list of sessions. `stop()` closes both lists, so a connection between them was missed and then registered on a stopped network.
+- **Effect:** the other device kept a live connection and went on showing the stopped device as online.
+- **Fix:** `registerSession` refuses a session once the network has stopped, and `stop()` reads the sessions under the same lock. A session is now either closed by `stop()` or refused. Android's listener also closes a connection it accepted while stopping, which the desktop copy already did.
+- **Tests:** `StopDuringConnectTest` and `JvmStopDuringConnectTest` stop the network inside that gap every time. Both failed on the old code.
+- **Status:** FIXED in source. Repeated on the fixed code with every processor loaded: 949 rounds of the redial test and 44 rounds of the chat tests without a failure (2026-12-30). No device check.
+
+## ERROR-1179 — A line break in a message arrived as `%0A`
+
+- **Date / area:** 2026-12-30, `:core:common`, `:core:messaging`, both hosts. Found while writing the test that pins the text of every chat frame; not reported by a user.
+- **Cause:** commit `6fd62460` (2026-11-03) made the text framing leave every escaped control character as it is, so that a name or a reason can never bring one back. Message text goes through the same function, and it is the one value that has line breaks.
+- **Effect:** a message with several lines, or a reply to one, showed `%0A` between its lines on the other device. In a signed group the text no longer matched its author's signature, so the message was dropped. In releases v2.3.2 and v2.4.0.
+- **Fix:** the chat and group codecs name the fields that hold what a person wrote (`text` and the reply preview). Only those get line breaks, carriage returns and tabs back; every other control character, and every other field, stays as it was. What is sent does not change, so an updated device reads older ones correctly. An old device still shows `%0A` until it is updated.
+- **Tests:** `ChatTextGoldenTest`, `GroupTextGoldenTest` and `SignedGroupsTest` ("a signed message with several lines arrives whole on every device"). The group test now passes its frames as text, like the hosts do.
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `LINES-01` is open.
+
+## ERROR-1180 — Any member could cancel another member's shared file, and cancel notices never stopped travelling
+
+- **Date / area:** 2026-12-30, `:core:swarm`, both hosts. Found by reading the code for `SWM-R-005`.
+- **Cause:** a cancel was checked against the key of whoever signed it, not against who shared the file. A cancel that was already known was also passed on again each time it arrived.
+- **Effect:** one member could stop a file for the whole group. With three or more devices connected, each cancel went round until a device left. In releases v2.3.2 and v2.4.0.
+- **Fix:** a cancel counts only when the person who shared the file signed it, also when it arrives before the file, inside a summary, or from the database after a restart. A known cancel is not passed on again.
+- **Tests:** `SwarmCancelOwnerTest`, `SwarmScenariosLifecycleTest` (`SIM-08b`, `SIM-09`), `SwarmDriverControlTest`. They failed on the old code; `SIM-08b` counted 202 cancels among five devices.
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `GFILE-01` is open.
+
+## ERROR-1181 — A cancelled group file could not be shared again
+
+- **Date / area:** 2026-12-30, `:core:swarm`, both hosts.
+- **Cause:** a file is known by its group and contents. A second message with the same contents found the first one's record and changed nothing.
+- **Effect:** after a cancel or a failure, sharing the same file again did nothing. Sharing a file twice left one of the two messages without progress. In releases v2.3.2 and v2.4.0.
+- **Fix:** a new share replaces a cancelled or failed one. While the first is still running, both messages follow the one download.
+- **Known limits:** with two messages for one running file, cancelling the first cancels both. After a restart only one of them keeps its progress row.
+- **Tests:** `SwarmShareAgainTest`, `SwarmDriverControlTest`.
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `GFILE-01` is open.
+
+## ERROR-1182 — Merging two resume records could count chunks a file does not have
+
+- **Date / area:** 2026-12-30, `:core:transfer`. `ResumeBitVector.reconcile` has no caller in the apps, so nobody was affected.
+- **Cause:** merging a longer record kept bits past the last chunk and counted them.
+- **Fix:** bits past the end are cleared before counting. Test: `ResumeBitVectorTest`.
+- **Status:** FIXED in source. No caller in the apps.
+
+## ERROR-1183 — A failed check in the hub client's tests ran until memory was full
+
+- **Date / area:** 2026-12-30, tests of `:core:enterprise` only.
+- **Cause:** when a check failed, the relay client went on dialling in a scope the test did not own, at a virtual time that did not move.
+- **Second form (2026-12-31):** a failed check in `FlashRelayClientRecoveryTest` kept a deliberate-fault run busy for 33 minutes. The client's loops run in a scope the client makes itself, so ending the scope it was given does not end them.
+- **Fix:** the client's scope ends with the test (`scopeThatEndsWithTheTest`), and the scripted transport stops answering after 5,000 dials. Each client is also stopped when its test ends (`stoppedWith`).
+- **Status:** FIXED. Tests only.
+
+## ERROR-1184 — A new group member's first request for older messages was dropped
+
+- **Date / area:** 2026-12-30, `:core:messaging`, both hosts, LAN and hub. Found when `SignedGroupsTest` began to pass its frames as text: 17 of its catch-up tests failed at once.
+- **Cause:** a request says after which message it starts. A device that has nothing from a member starts at a time and sent a blank id, and the reader refuses a request with a blank id. The tests handed the request over as an object, so the text was never read.
+- **Effect:** the member asked never answered. A new member without messages got no history from anybody. A device that had messages, but no earlier page from that member, was answered from its fourth request on, and then only from its newest message, so older gaps stayed. In releases v2.3.2 and v2.4.0.
+- **Fix:** such a request is written with the id `!`, which sorts before every message id and which released builds accept. A blank id from an older build is now read as "from the start". What a member may see is unchanged: the member asked still applies the group's history limit and its budgets.
+- **Tests:** `GroupFrameCodecTest` (`aRequestFromTheStartNeverCarriesABlankIdAndIsReadFromEveryBuild`), and the 17 in `SignedGroupsTest`. All nine group tests that connect several devices now send their frames as text (`overTheWire`).
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `GHIST-01` is open.
+
+## ERROR-1185 — Lists of more than five values in group frames could not be read
+
+- **Date / area:** 2026-12-30, `:core:messaging`, both hosts. Found when the group tests began to send their frames as text: five of them failed.
+- **Cause:** one limit, "members other than this device" (five), was used for every list in a group frame. It is right for the members added to an older group, and too small for everything else this app writes: six members in the first frame of an older group, twenty names in a join preview, a hundred message ids in a catch-up claim.
+- **Effect:** the other device dropped the whole frame. Somebody who asked to join a group of more than five by link did not get its preview, and an older-type group made with six members was refused by the others when it was created. A dropped claim changes nothing since ADR-100, because one member at a time answers. In releases v2.3.2 and v2.4.0.
+- **Fix:** each list has its own limit, equal to the most this app writes. A preview carries at most five names, so that released builds can read it; the number of members was always a field of its own.
+- **Tests:** `GroupFrameCodecTest` (`aListIsReadUpToWhatThisAppWritesAndNotFurther`), four tests of `GroupHistorySyncTest` and `testFullGroupRefusal`.
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `GJOIN-01` is open.
+
+## ERROR-1186 — The refusal of a malformed address had no correlation id
+
+- **Date / area:** 2026-12-30, `:server:foundation`. Found while writing `ErrorShapeContractTest`.
+- **Cause:** the check of the request path runs before everything else and wrote its own JSON, with `code` and `message` only.
+- **Effect:** small. `docs/protocol.md` promises `correlationId` in every error body and in `X-Correlation-Id`. An administrator could not match such a refusal to a report. The app does not send such addresses.
+- **Fix:** the check answers through `respondError` like every other route.
+- **Tests:** `ErrorShapeContractTest`, on a running hub: 400, 401, 403, 404, 409, 413 and 429.
+- **Status:** FIXED in source. Server change: needs the test server before any deployment (D-16).
+## ERROR-1187 — A file dropped into an open chat on desktop never appeared in that chat
+
+- **Date / area:** 2026-12-31, `:desktop`. Reported by the owner on a freshly paired desktop and Samsung phone.
+- **Cause:** the drop target lives as long as the window and reached the sending function through `rememberUpdatedState(::sendFileToPeer)` (commit `40cec839`, 2026-11-01). References to a local function are equal whatever they captured, so the state kept the first one. That one held the empty stand-in for the chats from before the engine was ready. The transfers were read fresh each time.
+- **Effect:** the file was sent, and showed in Transfers and on the other device, but its message was never written on the desktop. It was not about the first message: every drop into an open chat was affected. A drop into a group found no members in the stand-in, so nobody got the file, while the notice said "Sending". In releases v2.3.2 and v2.4.0.
+- **Why the tests missed it:** `DesktopCompositionOwnershipTest` checked that the faulty line was in the source.
+- **Fix:** sending is a class of its own, `ChatFileSender`, which asks the engine for its chats and transfers at every send. Forwarding text does the same. The drop also settles the chat's name and kind at the moment of the drop, not after its folders are expanded.
+- **Tests:** `ChatFileSenderTest` (person, group, a failed send). With the old behaviour put back, the first two fail: no message for the person, and nobody reached in the group. `DesktopCompositionOwnershipTest` now refuses `rememberUpdatedState(::…)` in the desktop shell.
+- **Known limit:** files dropped before the fix stay without a message on that desktop. They are in Transfers and in the received folder of the other device.
+- **Device check:** `DROP-01`.
+- **Status:** FIXED in source. Host tests pass; the drop itself still has to be tried on two devices (`DROP-01`).
+
+## ERROR-1188 — A device that hung up right after its greeting was listed as online
+
+- **Date / area:** 2026-12-31, `:core:network`, both hosts. Found when `StopDuringConnectTest` (`ERROR-1178`) failed once in a full run on a busy computer.
+- **Cause:** a connection is listed after its greeting. When the other device closed it in between, the close found nothing to take off the list, and the dead connection was listed afterwards. `ERROR-1178` fixed the same gap for this device's own stop only.
+- **Effect:** the other device looked online with nobody there. If it already had a working connection, the dead one took its place and the working one was closed. Flash noticed only when something dialled that device again.
+- **Fix:** `registerSession` refuses a connection that has already closed. If it closes while it is being listed, the entry is taken off again and reported like any other lost connection.
+- **Tests:** two tests in `StopDuringConnectTest` and `JvmStopDuringConnectTest`. Both failed on the old code, on both hosts. The test of `ERROR-1178`, repeated on loaded processors, failed 30 of 124 rounds without this fix and none of 26,480 with it.
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `DEVLINK-01` is open.
+## ERROR-1189 — Accepting a pairing at the same moment as the other person could lose the tap
+
+- **Date / area:** 2026-12-31, `:core:security`, both hosts. Found when `DesktopPairingLoopbackTest` timed out once in a full run on a busy computer: the first device still showed the prompt after it had been accepted.
+- **Cause:** the tap, the other device's messages and the pairing clock arrive on different threads. Each read the state, worked out the next and wrote it back, so of two at once the later write undid the other. The file had a private `update` helper with the name of the safe library function that did the same.
+- **Effect:** the prompt stayed open and had to be accepted again before the 30 seconds ran out. The other device's answer could be lost instead, and then the pairing ran out. The code shown and the checks behind it were not affected: a lost update never accepted anything by itself.
+- **Fix:** a step is taken only from the state it was worked out from, and tried again if another came first. What is sent next is decided from that step, not by reading the state again.
+- **Tests:** `PairingRaceTest`, 20,000 collisions in each of three tests. All three failed within three rounds on the old code.
+- **Status:** FIXED in source, both hosts. Full host run 2026-12-31: 12,122 tests in 31 modules, 0 failed, 25 skipped. Device check `PAIRTAP-01` is open.
