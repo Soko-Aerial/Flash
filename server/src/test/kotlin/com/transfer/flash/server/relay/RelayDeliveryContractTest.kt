@@ -330,6 +330,18 @@ class RelayDeliveryContractTest {
         awaitUntil("mallory notices") { mallory.transport.state.value != RelaySessionState.CONNECTED }
     }
 
+    /** ERROR-1196: the hub cancelled its own close, so a device that said nothing did not learn that it had been dropped. */
+    @Test
+    fun aSilentDeviceTheHubDropsLearnsOfItAtOnce() = testApplication {
+        val fixture = HubTestFixture()
+        val hub = hub(fixture)
+        val bob = connect(fixture, "bob")
+
+        hub.engine.connectionPool.get("bob")!!.fail("mailbox_unavailable")
+
+        awaitUntil("bob notices") { bob.transport.state.value != RelaySessionState.CONNECTED }
+    }
+
     @Test
     fun theConnectionCapPerAddressRefusesTheExcessWithErrRateLimit() = testApplication {
         val fixture = HubTestFixture()

@@ -1516,6 +1516,41 @@ Each rule says what the application must do, where the code enforces it, and whi
 - **Status:** COVERED
 - **Mutation:** not run
 - **Last verified:** 7e7c9b9c, 2026-12-10, PASS (Stage 0)
+### HUB-R-019 — While stored messages cannot be read the hub tries again, loses and repeats nothing, and ends the connection after five tries
+
+- **Priority:** P0
+- **Area / module:** hub / `:server:messaging`
+- **Source of the requirement:** REL-02; REL-05; ERROR-1196
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:659`, `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelayFrameRouter.kt:665`
+- **Preconditions:** —
+- **Input:** a device connects while the database is away, for a moment, halfway through or for good
+- **Expected output / state change:** the messages in order once it is back; otherwise a closed connection, so the device connects again and starts over
+- **Prohibited:** a device that is online without its stored messages; live messages before older ones
+- **Failure conditions:** —
+- **Boundaries:** four failures: still trying; five: closed
+- **Tests:** `server/messaging/src/test/kotlin/com/transfer/flash/server/relay/RelayMailboxUnreadableTest.kt#storedMessagesArriveOnceTheMailboxCanBeReadAgain`, `server/messaging/src/test/kotlin/com/transfer/flash/server/relay/RelayMailboxUnreadableTest.kt#aReadThatFailsHalfwayRepeatsNothing`, `server/messaging/src/test/kotlin/com/transfer/flash/server/relay/RelayMailboxUnreadableTest.kt#aMailboxThatStaysUnreadableEndsTheConnectionAfterFiveTries`
+- **Category:** failure, recovery
+- **Status:** COVERED
+- **Mutation:** CAUGHT (giving up at the first failure failed two; starting over after a failure repeated two messages and failed one)
+- **Last verified:** 2026-12-31, PASS (host tests, Linux)
+
+### HUB-R-020 — A device that the hub drops is told so, also when it was silent
+
+- **Priority:** P1
+- **Area / module:** hub / `:server:messaging`
+- **Source of the requirement:** REL-02; REL-05; ERROR-1196
+- **Enforced at:** `server/messaging/src/main/kotlin/com/transfer/flash/server/relay/RelaySession.kt:298`
+- **Preconditions:** —
+- **Input:** the hub ends a session because it is too slow or its messages cannot be read
+- **Expected output / state change:** a close to the device; then the session lets go of everything
+- **Prohibited:** a device that believes it is connected until it next sends something
+- **Failure conditions:** —
+- **Boundaries:** a stuck connection: the send limit ends the wait
+- **Tests:** `server/messaging/src/test/kotlin/com/transfer/flash/server/relay/RelayMailboxUnreadableTest.kt#aMailboxThatStaysUnreadableEndsTheConnectionAfterFiveTries`, `server/src/test/kotlin/com/transfer/flash/server/relay/RelayDeliveryContractTest.kt#aSilentDeviceTheHubDropsLearnsOfItAtOnce`
+- **Category:** concurrency, recovery
+- **Status:** COVERED
+- **Mutation:** CAUGHT (letting go before the close was out failed one)
+- **Last verified:** 2026-12-31, PASS (host tests, Linux)
 
 ---
 

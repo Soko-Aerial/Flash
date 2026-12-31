@@ -8,7 +8,7 @@ Device and manual tests remain in [`TEST-BACKLOG.md`](TEST-BACKLOG.md); this doc
 
 ## 1. Risk-Ranked Rule Gaps (updated 2026-12-31)
 
-Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **276 catalogued rules** (152 P0, 116 P1, 8 P2): **276 `COVERED`**, **0 `AMBIGUOUS`**, **0 `NONE`**, **0 `WEAK`**, **0 `WRITTEN`**.
+Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **278 catalogued rules** (153 P0, 117 P1, 8 P2): **278 `COVERED`**, **0 `AMBIGUOUS`**, **0 `NONE`**, **0 `WEAK`**, **0 `WRITTEN`**.
 
 ### P0 — Security or data loss
 
@@ -27,7 +27,6 @@ Rule ids are in [`BUSINESS-RULES.md`](BUSINESS-RULES.md). Across all **276 catal
 - **120 new rules**, each with a deliberate fault its tests caught: hub sign-in, tokens, invites and the admin console (`AUTH`, 18), the app's side of the hub (`HUBC`, 16), connections between devices (`LINK`, 12), formats between versions (`WIRE`, 11), calls (`CALL-R-007` to `017`), push-to-talk (`PTT`, 10), radio (`RADIO-R-007` to `018`), screen logic (`SCRN`, 15), older messages in groups (`GRP-R-016` to `023`), sharing a group file again (`SWM-R-016`), pairing (`TRUST-R-011` and `012`), the proof of a group key (`SEC-R-011`), resuming on a new connection (`XFER-R-017`) and the database after a restart (`PERS-R-009` and `010`).
 - **128 older rules have no deliberate fault yet.** Their tests passed, but nobody has seen them fail. Stage 8.
 - **Not run on a device:** formats between this build and a released one are pinned by text, not by two real versions talking.
-- **Only tested by chance:** what the hub does when it cannot read a device's mailbox for a moment (`RelayFrameRouter.runDrain`). Some runs reach it and some do not, which moves the coverage of `:server:messaging` by up to 0.7 points. It needs a test of its own.
 - **Known and small:** the database keeps one cancel per message and group. If two members send a cancel for a file this device does not know yet, the later one replaces the owner's on disk, and after a restart the file could start until another member repeats the owner's cancel. A fix needs a schema step.
 
 ### Closed in 2026-12-13 verification & mutation sessions

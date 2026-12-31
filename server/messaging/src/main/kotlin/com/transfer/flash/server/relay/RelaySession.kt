@@ -126,6 +126,10 @@ class RelaySession(
     private var closeReason: String = ""
     private val writer: Job = scope.launch { runWriter() }
 
+    /** The close that [fail] is sending. Set before [onClosed] runs, which ends in [dispose]. */
+    @Volatile
+    private var closing: Job? = null
+
     val isOpen: Boolean get() = !closed.get()
 
     /** Why the session closed (empty while it is open). */
@@ -244,7 +248,7 @@ class RelaySession(
         closeReason = reason
         outbound.close()
         writer.cancel()
-        scope.launch {
+        closing = scope.launch {
             try {
                 withTimeoutOrNull(sendTimeoutMs) { websocketSession.close(CloseReason(code, reason.take(100))) }
             } catch (e: CancellationException) {
@@ -285,9 +289,13 @@ class RelaySession(
     /** True once [dispose] has cancelled the per-session scope. */
     val isDisposed: Boolean get() = !scope.isActive
 
-    /** Releases the per-session scope when the session has ended. */
+    /**
+     * Releases the per-session scope when the session has ended. A close that [fail] is still sending gets out first, at most
+     * [sendTimeoutMs] later: cancelled with the scope, it left the device waiting on a dead connection (ERROR-1196).
+     */
     fun dispose() {
-        scope.cancel()
+        val close = closing
+        if (close == null) scope.cancel() else close.invokeOnCompletion { scope.cancel() }
     }
 
     /** Records a ping timestamp. */

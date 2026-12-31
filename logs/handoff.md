@@ -2,7 +2,7 @@
 
 ## 2026-12-31 · Test plan stage 4 done, and two desktop fixes
 
-- **State.** Branch `feature/test-infrastructure`. `dev` on GitHub is at `b6801b7f`, whose build failed (`ERROR-1190`, `1191`); the fixes, and those for `ERROR-1192` to `1194`, are committed here and wait for the owner's approval to push. Stage 4 is done: 276 rules, all covered. Report: §9 of the plan.
+- **State.** Branch `feature/test-infrastructure`. `dev` on GitHub is at `b6801b7f`, whose build failed (`ERROR-1190`, `1191`); the fixes, and those for `ERROR-1192` to `1194`, are committed here and wait for the owner's approval to push. Stage 4 is done: 276 rules, all covered; 278 since. The hub fix `ERROR-1196` changes the server, so it joins the changes that need the test server first (D-16). Report: §9 of the plan.
 - **Desktop.** Dropped files appear in the chat (`ERROR-1187`) and the system's own file windows open (ADR-411). The owner tries both with the Samsung: `DROP-01`, `DLG-01`. `DLG-02` needs a real Windows computer.
 - **Server.** `ERROR-1175` and `ERROR-1186` change the hub. Run them on the test server before any deployment (D-16).
 - **Verification.** Linux, 2026-12-31: 12,311 tests in 31 modules, 0 failed, 25 skipped (webcam, Windows and picture captures). Coverage is at or above the baseline in every module. `:app:assembleDebug` builds and lint shows no errors.

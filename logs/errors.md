@@ -20520,3 +20520,12 @@ _Recorded as ERROR-1146 on `feature/test-infrastructure`; renumbered on 2026-12-
 - **Also:** "an expired session that keeps talking is cut off" checked in the same way for the reason it was sent. In `RelayHandshakeContractTest`, a device that was moved connected again without waiting; a transport that still counts as connected answers "connected" without dialling. Neither had failed yet.
 - **Fix:** all three wait for the device. The hub was right each time. Both classes then passed ten times in a row on two processors.
 - **Status:** FIXED.
+
+## ERROR-1196 — The hub dropped a device and often did not tell it
+
+- **Date / area:** 2026-12-31, `:server:messaging`. Found by a new test of what the hub does while it cannot read a device's stored messages.
+- **Cause:** when the hub ends a connection by itself, it starts sending the close and then releases everything the session holds. The release cancelled the close if that had not gone out yet.
+- **Effect:** with 3,000 dropped sessions on an idle computer 12% were not told, on a busy one 55%. Such a device believed it was connected until it next sent something, at the latest its ping after 15 seconds. Until then it got no messages; they were kept and came after the reconnect. It concerns devices that are too slow or whose stored messages cannot be read. Removing a device or moving it to another department closes in another way and was not affected.
+- **Fix:** the session is released once the close is out. The send limit, 10 seconds, still bounds the wait.
+- **Tests:** `RelayMailboxUnreadableTest`, where the test for the close failed on the old code, and `RelayDeliveryContractTest` "a silent device the hub drops learns of it at once" over a real connection. After the fix all 3,000 were told, idle and busy.
+- **Status:** FIXED in source. All server modules passed on 2026-12-31. It needs a run on the test server before any deployment (D-16).
