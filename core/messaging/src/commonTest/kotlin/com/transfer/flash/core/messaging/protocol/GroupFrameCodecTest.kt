@@ -79,6 +79,34 @@ class GroupFrameCodecTest {
         assertEquals(frame, GroupFrameCodec.decode(GroupFrameCodec.encode(frame)))
     }
 
+    /** ERROR-1185: one limit of five values for every list made these unreadable, although this app writes them. */
+    @Test
+    fun aListIsReadUpToWhatThisAppWritesAndNotFurther() {
+        fun names(n: Int) = List(n) { "x$it" }
+        val charter = GroupCharter("g2-x", "Team", "a", "S0VZ", 7L, "Tk8=", 2, "U0lH")
+        fun create(n: Int) = GroupWireFrame.Create("g-1", "a", "op", 1L, "Team", names(n))
+        fun add(n: Int) = GroupWireFrame.Add("g-1", "a", "op", 1L, names(n))
+        fun claim(n: Int) = GroupWireFrame.SyncClaim("g-1", "s-1", "a", names(n))
+        fun ack(n: Int) = GroupWireFrame.SyncAck("g-1", "s-1", "a", names(n), false)
+        fun preview(n: Int) = GroupWireFrame.GsRosterPreview("g2-x", "a", charter, 20, names(n))
+        for ((frame, tooLong) in listOf(create(6) to create(7), add(5) to add(6), claim(100) to claim(101), ack(100) to ack(101), preview(20) to preview(21))) {
+            assertEquals(frame, GroupFrameCodec.decode(GroupFrameCodec.encode(frame)))
+            assertNull(GroupFrameCodec.decode(GroupFrameCodec.encode(tooLong)), "one more than allowed: ${tooLong::class.simpleName}")
+        }
+    }
+
+    /** ERROR-1184: a device without history has no message to start after. Older builds drop a request with a blank id. */
+    @Test
+    fun aRequestFromTheStartNeverCarriesABlankIdAndIsReadFromEveryBuild() {
+        val first = GroupWireFrame.SyncRequest("g-1", "s-1", "peer-a", 0L, "", GroupSyncTier.LOW, 5, 100)
+        val line = "FLASH_GSYNC op=request groupId=g-1 syncId=s-1 from=peer-a sinceAt=0 sinceId=! tier=low maxPerSec=5 maxTotal=100 keyEpoch=0"
+        assertEquals(line, GroupFrameCodec.encode(first))
+        assertEquals(first, GroupFrameCodec.decode(line))
+        assertEquals(first, GroupFrameCodec.decode(line.replace("sinceId=!", "sinceId=")), "an older build's request")
+        assertNull(GroupFrameCodec.decode(line.replace(" sinceId=!", "")), "a request that says nothing is damaged")
+        assertTrue(listOf("0", "-", "A", "lk1-0", "00000000-0000").all { it > "!" }, "it sorts before every message id")
+    }
+
     @Test
     fun syncRequestWithoutTheAdr100KeysIsByteIdenticalToTheOldWireShape() {
         val legacy = GroupWireFrame.SyncRequest(

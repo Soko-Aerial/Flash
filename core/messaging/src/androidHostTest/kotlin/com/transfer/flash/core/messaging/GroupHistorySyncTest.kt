@@ -101,7 +101,7 @@ class GroupHistorySyncTest {
                 if (target in noSession) return@GroupTransportSink false
                 val env = Envelope(id, target, frame)
                 log.add(env)
-                if (!dropIf(env)) wire.add(env)
+                if (!dropIf(env)) wire.add(env.copy(frame = overTheWire(frame)))
                 true
             },
             transportSink = MessageTransportSink { _, _ -> true },

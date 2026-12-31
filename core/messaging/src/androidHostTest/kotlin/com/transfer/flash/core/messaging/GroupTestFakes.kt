@@ -1,5 +1,7 @@
 package com.transfer.flash.core.messaging
 
+import com.transfer.flash.core.messaging.protocol.GroupWireFrame
+import com.transfer.flash.core.messaging.protocol.GroupFrameCodec
 import com.transfer.flash.core.persistence.db.MessageTextMarkers
 import com.transfer.flash.core.persistence.db.dao.ConversationDao
 import com.transfer.flash.core.persistence.db.dao.ConversationPreview
@@ -683,5 +685,9 @@ internal class InMemoryGroupPreferencesDao : GroupPreferencesDao {
     override suspend fun getAll(): List<GroupPreferencesEntity> = preferences.values.toList()
 }
 
-
-
+/**
+ * [frame] as the other device reads it: written as text and read back, like every host does. A test that hands the object
+ * over instead cannot see what the text loses or what the reader refuses (ERROR-1179, ERROR-1184).
+ */
+internal fun overTheWire(frame: GroupWireFrame): GroupWireFrame =
+    checkNotNull(GroupFrameCodec.decode(GroupFrameCodec.encode(frame))) { "the other device cannot read $frame" }

@@ -5337,7 +5337,8 @@ public class RealFlashChatRepository(
                     from = localDeviceId,
                     charter = charter,
                     memberCount = active.size,
-                    memberNames = active.map { it.displayName },
+                    // Builds before ERROR-1185 cannot read a preview with more names; `memberCount` says how many there are.
+                    memberNames = active.take(GroupPolicy.MAX_PREVIEW_NAMES).map { it.displayName },
                 )
                 groupTransportSink?.send(peerDeviceId, preview)
             }

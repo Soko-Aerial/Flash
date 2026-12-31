@@ -146,7 +146,7 @@ class GroupJoinTest {
 
     private fun transmit(from: String, to: String, frame: GroupWireFrame): Boolean {
         if (!isConnected(from, to)) return false
-        wire.add(Envelope(from, to, frame))
+        wire.add(Envelope(from, to, overTheWire(frame)))
         return true
     }
 

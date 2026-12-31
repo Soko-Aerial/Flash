@@ -397,7 +397,7 @@ class GroupLateJoinDiagnosticTest {
             droppedFrames.add(envelope)
             return false
         }
-        wire.add(envelope)
+        wire.add(envelope.copy(frame = overTheWire(frame)))
         return true
     }
 

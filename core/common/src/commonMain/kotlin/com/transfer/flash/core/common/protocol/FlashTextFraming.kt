@@ -15,6 +15,9 @@ import com.transfer.flash.core.common.annotation.FlashInternalApi
  * one line. Control escapes are deliberately **not** decoded by [unescape]: a peer-supplied value is
  * never allowed to reintroduce a control character into a name, a reason or a log line. The literal
  * escape is shown instead, which is safe and visible.
+ *
+ * What a person writes in a message is the exception: it has lines. A codec names those fields in [parseFields], and
+ * only they get their line breaks and tabs back (ERROR-1179).
  */
 @FlashInternalApi
 public object FlashTextFraming {
@@ -40,7 +43,10 @@ public object FlashTextFraming {
         return builder.toString()
     }
 
-    public fun unescape(value: String): String {
+    public fun unescape(value: String): String = unescape(value, keepLines = false)
+
+    /** [keepLines] also decodes a line break, a carriage return and a tab; every other control stays a visible escape. */
+    private fun unescape(value: String, keepLines: Boolean): String {
         if ('%' !in value) return value
         val builder = StringBuilder(value.length)
         var index = 0
@@ -53,7 +59,8 @@ public object FlashTextFraming {
                     val code = (high shl 4) or low
                     // Only printable escapes are decoded. A control escape stays literal so an
                     // untrusted name cannot smuggle a newline into a log line or the UI.
-                    if (code >= 0x20 && code != 0x7F) {
+                    val lineOrTab = code == 0x0A || code == 0x0D || code == 0x09
+                    if ((code >= 0x20 && code != 0x7F) || (keepLines && lineOrTab)) {
                         builder.append(code.toChar())
                         index += 3
                         continue
@@ -89,7 +96,13 @@ public object FlashTextFraming {
      * silently keep the last one, so a sender could hide a second value behind the one a reviewer or signer saw
      * (SEC-D04-04). No Flash encoder repeats a key.
      */
-    public fun parseFields(text: String, expectedPrefix: String): Map<String, String>? {
+    public fun parseFields(text: String, expectedPrefix: String): Map<String, String>? = parseFields(text, expectedPrefix, emptySet())
+
+    /**
+     * The same, where [textKeys] are the fields that hold what a person wrote, which may have several lines. Never name a
+     * field here that is a name, an id or a reason, or that reaches a log line.
+     */
+    public fun parseFields(text: String, expectedPrefix: String, textKeys: Set<String>): Map<String, String>? {
         // trim() tolerates a trailing line ending; anything left is an embedded control and means the
         // frame is not a single well-formed line (for example a value that carried a raw newline).
         val trimmed = text.trim()
@@ -102,7 +115,7 @@ public object FlashTextFraming {
             val separator = part.indexOf('=')
             if (separator <= 0) continue
             val key = part.substring(0, separator)
-            if (fields.put(key, unescape(part.substring(separator + 1))) != null) return null
+            if (fields.put(key, unescape(part.substring(separator + 1), keepLines = key in textKeys)) != null) return null
         }
         return fields
     }

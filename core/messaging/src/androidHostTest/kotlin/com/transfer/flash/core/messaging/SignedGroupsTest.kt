@@ -216,6 +216,15 @@ class SignedGroupsTest {
     }
 
     @Test
+    fun `a signed message with several lines arrives whole on every device`() = runBlocking {
+        mesh("dev-a", "dev-b", "dev-c")
+        val groupId = createGroup("dev-a", "Team", "dev-b", "dev-c")
+        val list = "Bring:\n\t- water\r\n\t- 100% of the tools"
+        say("dev-b", groupId, list)
+        for (id in listOf("dev-a", "dev-b", "dev-c")) assertNotNull("$id has the message", stored(id, groupId, list))
+    }
+
+    @Test
     fun `an unsigned message from an active member of a v2 group is dropped and not acknowledged`() = runBlocking {
         mesh("dev-a", "dev-b", "dev-c")
         val groupId = createGroup("dev-a", "Team", "dev-b", "dev-c")
@@ -2400,7 +2409,7 @@ class SignedGroupsTest {
     private fun transmit(from: String, to: String, frame: GroupWireFrame): Boolean {
         outbound.add(Envelope(from, to, frame))
         if (!isConnected(from, to)) return false
-        wire.add(Envelope(from, to, frame))
+        wire.add(Envelope(from, to, overTheWire(frame)))
         return true
     }
 

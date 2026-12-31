@@ -44,6 +44,9 @@ public object ChatTextFrameCodec {
     /** Longest reaction accepted from the wire (UTF-16 units); a ZWJ family sequence is about 11 (SEC-D04-02). */
     public const val MAX_EMOJI_CHARS: Int = 64
 
+    /** What a person wrote: these keep their line breaks. */
+    private val TEXT_KEYS = setOf("text", "replyToPreview")
+
     public sealed interface DecodeResult {
         public data class Frame(val frame: MessageWireFrame) : DecodeResult
 
@@ -127,7 +130,7 @@ public object ChatTextFrameCodec {
             val look = FlashLookCodec.decode(text) ?: return DecodeResult.RecognizedButInvalid
             return DecodeResult.Frame(look)
         }
-        FlashTextFraming.parseFields(text, MSG_PREFIX)?.let { f ->
+        FlashTextFraming.parseFields(text, MSG_PREFIX, TEXT_KEYS)?.let { f ->
             return DecodeResult.Frame(
                 MessageWireFrame.TextMessage(
                     localId = f["localId"] ?: return DecodeResult.RecognizedButInvalid,

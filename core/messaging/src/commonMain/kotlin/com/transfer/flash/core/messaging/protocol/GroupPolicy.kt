@@ -68,6 +68,9 @@ public object GroupPolicy {
      */
     public const val MAX_MEMBERS_V2: Int = 20
 
+    /** Names in the preview a person gets who asks to join. */
+    public const val MAX_PREVIEW_NAMES: Int = 5
+
     /** Leave/removal certs a bundle may carry on top of the active members. */
     public const val MAX_BUNDLE_TOMBSTONES: Int = 64
     public const val MAX_BUNDLE_CERTS: Int = MAX_MEMBERS_V2 + MAX_BUNDLE_TOMBSTONES

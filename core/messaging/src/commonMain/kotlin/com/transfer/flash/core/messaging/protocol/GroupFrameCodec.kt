@@ -10,6 +10,15 @@ import com.transfer.flash.core.common.protocol.FlashTextFraming
  * than a delimiter inside an escaped value, so device identifiers remain unambiguous.
  */
 public object GroupFrameCodec {
+    /**
+     * `sinceId` of a request that starts at a time and not after a message. Builds before ERROR-1184 drop a request whose id
+     * is blank, so it is written as the lowest printable character, which sorts before every message id.
+     */
+    private const val FROM_THE_START = "!"
+
+    /** What a person wrote: these keep their line breaks. The author's signature is over that text, so it must come back unchanged. */
+    private val TEXT_KEYS = setOf("text", "replyPreview")
+
     public const val GROUP_PREFIX: String = "FLASH_GROUP"
     public const val MESSAGE_PREFIX: String = "FLASH_GMSG"
     public const val RECEIPT_PREFIX: String = "FLASH_GRCPT"
@@ -117,7 +126,7 @@ public object GroupFrameCodec {
             is GroupWireFrame.SyncRequest -> SYNC_PREFIX to listOf(
                 "op" to "request", "groupId" to frame.groupId, "syncId" to frame.syncId,
                 "from" to frame.from, "sinceAt" to frame.sinceSentAt.toString(),
-                "sinceId" to frame.sinceMessageId, "tier" to frame.tier.name.lowercase(),
+                "sinceId" to frame.sinceMessageId.ifEmpty { FROM_THE_START }, "tier" to frame.tier.name.lowercase(),
                 "maxPerSec" to frame.maxPerSecond.toString(), "maxTotal" to frame.maxTotal.toString(),
                 "keyEpoch" to frame.keyEpoch.toString(),
                 // ADR-100: additive keys, absent when unset, so a request without them is byte-identical to before.
@@ -310,9 +319,9 @@ public object GroupFrameCodec {
             return when (fields["action"]) {
                 "create" -> GroupWireFrame.Create(
                     groupId, from, operationId, version, fields.required("name") ?: return null,
-                    fields.indexed("member") ?: return null,
+                    fields.indexed("member", GroupPolicy.MAX_MEMBERS) ?: return null,
                 )
-                "add" -> GroupWireFrame.Add(groupId, from, operationId, version, fields.indexed("member") ?: return null)
+                "add" -> GroupWireFrame.Add(groupId, from, operationId, version, fields.indexed("member", GroupPolicy.MAX_REMOTE_MEMBERS) ?: return null)
                 "leave" -> GroupWireFrame.Leave(
                     groupId, from, operationId, version, fields.required("memberId") ?: return null,
                 )
@@ -338,7 +347,7 @@ public object GroupFrameCodec {
                 else -> null
             }
         }
-        FlashTextFraming.parseFields(text, MESSAGE_PREFIX)?.let { fields ->
+        FlashTextFraming.parseFields(text, MESSAGE_PREFIX, TEXT_KEYS)?.let { fields ->
             return GroupWireFrame.Message(
                 groupId = fields.required("groupId") ?: return null,
                 messageId = fields.required("msgId") ?: return null,
@@ -398,7 +407,7 @@ public object GroupFrameCodec {
                 rootSig = fields["rsig"]?.ifBlank { null },
             )
         }
-        FlashTextFraming.parseFields(text, SYNC_PREFIX)?.let { fields ->
+        FlashTextFraming.parseFields(text, SYNC_PREFIX, TEXT_KEYS)?.let { fields ->
             val groupId = fields.required("groupId") ?: return null
             val syncId = fields.required("syncId") ?: return null
             val from = fields.required("from") ?: return null
@@ -406,7 +415,8 @@ public object GroupFrameCodec {
             return when (fields["op"]) {
                 "request" -> GroupWireFrame.SyncRequest(
                     groupId, syncId, from, fields.long("sinceAt") ?: return null,
-                    fields.required("sinceId") ?: return null,
+                    // Blank is what every build before ERROR-1184 sends when it has no message to start after.
+                    (fields["sinceId"] ?: return null).takeUnless { it.isBlank() || it == FROM_THE_START }.orEmpty(),
                     fields["tier"]?.uppercase()?.let { runCatching { GroupSyncTier.valueOf(it) }.getOrNull() }
                         ?: return null,
                     fields.int("maxPerSec") ?: return null, fields.int("maxTotal") ?: return null, epoch,
@@ -415,7 +425,7 @@ public object GroupFrameCodec {
                     continuation = fields["cont"]?.toBooleanStrictOrNull() ?: false,
                 )
                 "claim" -> GroupWireFrame.SyncClaim(
-                    groupId, syncId, from, fields.indexed("msg") ?: return null,
+                    groupId, syncId, from, fields.indexed("msg", GroupPolicy.MAX_PENDING_SYNC_MESSAGES) ?: return null,
                     fields["tier"]?.uppercase()?.let { runCatching { GroupSyncTier.valueOf(it) }.getOrNull() }
                         ?: GroupSyncTier.MEDIUM, epoch,
                 )
@@ -432,7 +442,7 @@ public object GroupFrameCodec {
                     ), epoch,
                 )
                 "ack" -> GroupWireFrame.SyncAck(
-                    groupId, syncId, from, fields.indexed("msg") ?: return null,
+                    groupId, syncId, from, fields.indexed("msg", GroupPolicy.MAX_PENDING_SYNC_MESSAGES) ?: return null,
                     fields["hasMore"]?.toBooleanStrictOrNull() ?: return null, epoch,
                 )
                 "page" -> GroupWireFrame.SyncPage(
@@ -576,7 +586,7 @@ public object GroupFrameCodec {
                     )
                     val memberCount = fields.int("mCount") ?: return null
                     if (memberCount !in 1..GroupPolicy.MAX_MEMBERS_V2) return null
-                    val names = fields.indexed("n") ?: return null
+                    val names = fields.indexed("n", GroupPolicy.MAX_MEMBERS_V2) ?: return null
                     GroupWireFrame.GsRosterPreview(groupId, from, charter, memberCount, names)
                 }
                 "stale" -> {
@@ -762,9 +772,10 @@ public object GroupFrameCodec {
             "$prefix$index" to value
         }
 
-    private fun Map<String, String>.indexed(prefix: String): List<String>? {
+    /** A list of at most [max] values. Each kind has its own limit: one for all made longer honest lists unreadable (ERROR-1185). */
+    private fun Map<String, String>.indexed(prefix: String, max: Int): List<String>? {
         val count = int("${prefix}Count") ?: return null
-        if (count !in 0..GroupPolicy.MAX_REMOTE_MEMBERS) return null
+        if (count !in 0..max) return null
         return (0 until count).map { index -> required("$prefix$index") ?: return null }
     }
 
